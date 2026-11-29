@@ -50,7 +50,7 @@ export async function fetchMedia(value, redirects = 0) {
   return new Promise((resolve, reject) => {
     const req = (url.protocol === 'https:' ? https : http).get(url, {
       lookup: safeLookup,
-      headers: { Accept: '*/*', 'Accept-Encoding': 'identity' },
+      headers: { Accept: '*/*', 'Accept-Encoding': 'identity', 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36' },
     }, response => {
       const status = response.statusCode || 502;
       if ([301,302,303,307,308].includes(status) && response.headers.location) {
@@ -67,7 +67,7 @@ export async function fetchMedia(value, redirects = 0) {
         else chunks.push(chunk);
       });
       response.on('error', reject);
-      response.on('end', () => resolve({ body: Buffer.concat(chunks), type: String(response.headers['content-type'] || 'application/octet-stream') }));
+      response.on('end', () => resolve({ url:url.href, body: Buffer.concat(chunks), type: String(response.headers['content-type'] || 'application/octet-stream') }));
     });
     const timeout = setTimeout(() => req.destroy(fail('Upstream timed out', 504)), 60000);
     req.on('close', () => clearTimeout(timeout));
@@ -163,7 +163,7 @@ export function createRelay({ secret, apiKey, allowedOrigins = [], ttlSeconds = 
         if (data.validate !== false) {
           const upstream = await get(url.href);
           if (!upstream.playlist) throw fail('Source is not an HLS playlist', 502);
-          rewrite(upstream.body.toString('utf8'), url.href, expires);
+          rewrite(upstream.body.toString('utf8'), upstream.url||url.href, expires);
         }
         return send(res, 200, JSON.stringify({ path: link({ url: url.href, expires, playlist: true }), expiresAt: expires }), { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
       }
@@ -173,13 +173,13 @@ export function createRelay({ secret, apiKey, allowedOrigins = [], ttlSeconds = 
       if (!session) return send(res, 401, 'Playback link expired or invalid', { ...cors, 'Cache-Control': 'no-store' });
       const upstream = await get(mediaTarget(session.url).href);
       const playlist = upstream.playlist;
-      let body = playlist ? Buffer.from(rewrite(upstream.body.toString('utf8'), session.url, session.expires)) : upstream.body;
+      let body = playlist ? Buffer.from(rewrite(upstream.body.toString('utf8'), upstream.url||session.url, session.expires)) : upstream.body;
       // Warm only segments from a playlist a viewer is actively requesting.
       // Pending downloads are shared with playback; never delay the playlist.
       if (prefetchSegments && playlist && req.method === 'GET' && upstream.body.includes(Buffer.from('#EXTINF:'))) {
         const segments = upstream.body.toString('utf8').split(/\r?\n/).map(line=>line.trim()).filter(line=>line && !line.startsWith('#')).slice(-2);
         for (const segment of segments) {
-          try { void get(mediaTarget(new URL(segment,session.url).href).href).catch(()=>{}); } catch {}
+          try { void get(mediaTarget(new URL(segment,upstream.url||session.url).href).href).catch(()=>{}); } catch {}
         }
       }
       const headers = { ...cors, 'Content-Type': playlist ? 'application/vnd.apple.mpegurl' : upstream.type, 'Cache-Control': playlist ? 'no-store' : `private, max-age=${Math.max(0, Math.min(300, Math.floor((session.expires - now()) / 1000)))}` };

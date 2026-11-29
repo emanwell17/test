@@ -106,3 +106,11 @@ test('shared ingest supports 24 simultaneous playlists without extra prefetch re
  const work=paths.map(path=>call(handler,path));release();const results=await Promise.all(work);
  assert(results.every(response=>response.status===200));assert.equal(calls,24);
 });
+
+test('relative HLS segments resolve against the final redirected playlist URL',async()=>{
+ const final='http://185.245.1.73/resolved/master.m3u8';const fetched=[];
+ const handler=createRelay({secret,apiKey,prefetchSegments:false,fetcher:async url=>{fetched.push(url);return url===source?{url:final,body:Buffer.from('#EXTM3U\n#EXTINF:4,\nsegment.ts\n'),type:'application/vnd.apple.mpegurl'}:{body:Buffer.from('video'),type:'video/mp2t'};}});
+ const created=await session(handler);const manifest=await call(handler,JSON.parse(created.body).path);
+ const child=manifest.body.toString().split('\n').find(line=>line&&!line.startsWith('#'));
+ assert.equal((await call(handler,child)).status,200);assert.equal(fetched.at(-1),'http://185.245.1.73/resolved/segment.ts');
+});
