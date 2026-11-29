@@ -73,7 +73,7 @@ async function loadPlaylist({refresh=false,query=''}={}){
   throw Error('Playlist refresh unavailable');
  }
  if(!playlistPending)playlistPending=(async()=>{
-  const sources=providerPlaylistUrls(url);
+  const sources=process.env.FLIXNEST_ALL_PROVIDERS==='true'?providerPlaylistUrls(url):[url];
   const results=await Promise.allSettled(sources.map(async source=>parsePlaylist(await get(source,'text'),source)));
   const entries=[...new Map(results.flatMap((result,i)=>result.status==='fulfilled'?result.value:[...(dailyPlaylist?.index.values()||[])].flat().filter(entry=>entry.url.startsWith(sources[i].replace(/playlist\.m3u8$/,'stream/')))).map(entry=>[entry.id,entry])).values()];
   playlistRetryAt=results.some(result=>result.status==='rejected')?Date.now()+30000:0;
