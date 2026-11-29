@@ -1,9 +1,20 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {mkdtemp,rm} from 'node:fs/promises';import {tmpdir} from 'node:os';import {join} from 'node:path';
+import {mkdtemp,rm,writeFile} from 'node:fs/promises';import {tmpdir} from 'node:os';import {join} from 'node:path';
 import {createPlaybackResolver} from './daily-channel-core.mjs';
 import {createFlixnestResolver,flixTokenExpiry} from './flixnest-resolver.mjs';
 const stable='https://live.flixnest.app/u/test.strong/live/stream/100.m3u8';
 const source=(expiry,id='100')=>'https://vps-65a08dc7.vps.ovh.ca/svt/hls/100.m3u8?t='+Buffer.from(JSON.stringify({exp:Math.floor(expiry/1000),ext:'m3u8',sid:id})).toString('base64url')+'.test-signature';
+
+test('disk and response cleanup failures preserve the resolved source in memory',async()=>{
+ const root=await mkdtemp(join(tmpdir(),'flix-disk-'));let calls=0,warnings=0;
+ try{
+  const blocked=join(root,'file');await writeFile(blocked,'not a directory');
+  const url=source(Date.now()+3600000);
+  const resolve=createFlixnestResolver({dataRoot:blocked,onPersistError:()=>warnings++,fetcher:async()=>{calls++;return {ok:true,url,body:{cancel:async()=>{throw Error('closed');}}};}});
+  assert.equal(await resolve(stable),url);assert.equal(await resolve(stable),url);
+  assert.equal(calls,1);assert.equal(warnings,1);
+ }finally{await rm(root,{recursive:true,force:true});}
+});
 test('selected redirects coalesce, survive session renewals and restarts, and refresh near token expiry',async()=>{
  const root=await mkdtemp(join(tmpdir(),'flix-resolved-'));let time=1700000000000,calls=0,cancelled=0;
  const options={dataRoot:root,now:()=>time,fetcher:async url=>{assert.equal(url,stable);calls++;return {ok:true,url:source(time+8*3600000),body:{cancel:async()=>{cancelled++;}}};}};

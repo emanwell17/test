@@ -10,7 +10,7 @@ export function flixTokenExpiry(value){
   return Number.isFinite(data.exp)&&data.exp>0?data.exp*1000:null;
  }catch(error){if(error.message==='Channel token mismatch')throw error;return null;}
 }
-export function createFlixnestResolver({dataRoot,fetcher=(...args)=>fetch(...args),now=Date.now,marginMs=60000}={}){
+export function createFlixnestResolver({dataRoot,fetcher=(...args)=>fetch(...args),now=Date.now,marginMs=60000,onPersistError=()=>console.warn('Selected source cache could not be saved; using memory cache')}={}){
  const file=join(dataRoot,'selected-flixnest-sources.json');const cache=new Map(),pending=new Map(),retryAt=new Map();let loaded,saving=Promise.resolve();
  const persist=()=>{saving=saving.catch(()=>{}).then(async()=>{await mkdir(dataRoot,{recursive:true,mode:0o700});const temp=file+'.'+process.pid+'.tmp';await writeFile(temp,JSON.stringify({version:1,entries:[...cache]}),{mode:0o600});await rename(temp,file);});return saving;};
  async function load(){if(!loaded)loaded=(async()=>{try{const data=JSON.parse(await readFile(file,'utf8'));if(data.version===1)for(const [key,record]of data.entries||[]){if(/^[a-f0-9]{64}$/.test(key)&&flixVpsUrl(record.url)&&record.expiresAt>now()+5000&&Number.isFinite(record.cacheUntil))cache.set(key,record);}}catch{}})();return loaded;}
@@ -31,8 +31,9 @@ export function createFlixnestResolver({dataRoot,fetcher=(...args)=>fetch(...arg
     const cacheUntil=Math.min(expiresAt-5000,Math.max(expiresAt-marginMs,now()+30000));
     cache.delete(key);cache.set(key,{url,expiresAt,cacheUntil});retryAt.delete(key);
     while(cache.size>1000)cache.delete(cache.keys().next().value);
-    await persist();return url;
-   }finally{await response.body?.cancel();}
+    // Disk availability must not invalidate a successfully resolved source.
+    await persist().catch(()=>{onPersistError();});return url;
+   }finally{try{await response.body?.cancel();}catch{}}
   })().catch(error=>{retryAt.set(key,now()+30000);if(hit&&hit.expiresAt>now()+5000)return hit.url;throw error;}).finally(()=>pending.delete(key));
   pending.set(key,job);return job;
  };

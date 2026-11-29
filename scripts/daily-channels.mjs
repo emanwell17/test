@@ -367,7 +367,7 @@ export async function playDailyChannel(matchKey,channelId,access=null){
   session={url:`${playbackRelay()?.origin||publicOrigin}${ticket.path}`,expiresAt:ticket.expiresAt};
  }else if(streamTier(reference).locked){
   const key=await sessionApiKey();
-  const r=await fetch(`${restreamInternalOrigin}/api/sessions`,{method:'POST',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:JSON.stringify({channelId:reference.id,expiresAt:access.expiresAt}),signal:AbortSignal.timeout(10000)});
+  const r=await fetch(`${restreamInternalOrigin}/api/sessions`,{method:'POST',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:JSON.stringify({channelId:reference.id,expiresAt:Math.min(access.expiresAt,session.expiresAt)}),signal:AbortSignal.timeout(10000)});
   if(!r.ok)throw Error('Restream unavailable');const ticket=await r.json();
   session={url:`${publicOrigin}${ticket.path}`,expiresAt:ticket.expiresAt};
  }
