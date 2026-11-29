@@ -1,3 +1,4 @@
+import {setImmediate as yieldToRequests} from 'node:timers/promises';
 import {createCncCatalog,cncMediaUrl,matchingCncChannels} from './cnc-source.mjs';
 import {createFlixEventLookup} from './flix-event-channels.mjs';
 import {managed,dataRoot,publicOrigin,sessionApiKey,configuredPlaylistUrl,configuredCncManifest,relayInternalOrigin,restreamInternalOrigin,playbackRelay} from './runtime-config.mjs';
@@ -119,11 +120,12 @@ async function prepareAddonSport(sport, source){
  }
 }
 async function storeFixture(fixture,source){
- if(cncManifest){await cncDailyChannels(fixture,{background:true});return;}
+ if(cncManifest){await cncDailyChannels(fixture,{background:true});await yieldToRequests();return;}
  const key=fixtureKey(fixture);
  const prepared=prepareFixture(fixture,source.events,source.index);
  if(!prepared.channels.length&&!source.scheduleAvailable&&database.matches[key]?.channels.length&&(!cncManifest||database.matches[key].channels.every(c=>cncMediaUrl(c.url))))return;
  database.matches[key]={...prepared,preparedDay:day()};
+ await yieldToRequests();
 }
 export async function prepareDailyChannels(){
  if(preparing)return preparing;
