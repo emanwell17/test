@@ -25,7 +25,7 @@ export function mediaTarget(value, root = false) {
     if(!old&&!cnc)throw fail('Use a direct IPTV HLS link from the configured provider');
   } else if(host==='sxcce.dpdns.org'){
     if(url.protocol!=='https:'||!/^\/live\/\d+\.m3u8$/.test(url.pathname)||url.search)throw fail('Media path blocked',502);
-  } else if(/^\d+\.t\d{2}m\.cc$/.test(host)){
+  } else if(/^\d+\.(?:t\d{2}m|c22s)\.cc$/.test(host)){
     if(!['http:','https:'].includes(url.protocol)||!/^\/hlsr\/[^/]+\/[^/]+\/[^/]+\/(\d+)\/[^/]+\/\1_\d+\.ts$/.test(url.pathname)||url.search)throw fail('Media path blocked',502);
   } else if (isIP(host)) {
     // These addresses are accepted ONLY from a provider playlist, and are sealed
@@ -34,15 +34,31 @@ export function mediaTarget(value, root = false) {
   } else if (host !== 'vps-65a08dc7.vps.ovh.ca' || url.protocol !== 'https:') throw fail('Media host blocked', 502);
   return url;
 }
-async function safeLookup(hostname, options, callback) {
-  try {
-    const records = await lookup(hostname, { all: true, verbatim: true });
-    if (!records.length || records.some(record => !publicAddress(record.address))) throw fail('DNS destination blocked', 502);
-    // The checked address is supplied directly to the socket: no second DNS
-    // lookup can rebind an approved hostname to an internal address.
-    if (options.all) callback(null, records);
-    else callback(null, records[0].address, records[0].family);
-  } catch (error) { callback(error); }
+const dnsFallbackCache=new Map();
+async function dnsFallback(hostname){
+ const hit=dnsFallbackCache.get(hostname);if(hit?.expires>Date.now())return hit.records;
+ const data=await new Promise((resolve,reject)=>{
+  const req=https.get({hostname:'1.1.1.1',servername:'cloudflare-dns.com',path:'/dns-query?name='+encodeURIComponent(hostname)+'&type=A',headers:{Host:'cloudflare-dns.com',Accept:'application/dns-json'}},response=>{
+   let body='';response.setEncoding('utf8');response.on('data',chunk=>{body+=chunk;if(body.length>65536)response.destroy(Error('DNS response too large'));});response.on('error',reject);response.on('end',()=>{try{if(response.statusCode!==200)throw Error('DNS lookup unavailable');resolve(JSON.parse(body));}catch(error){reject(error);}});
+  });req.setTimeout(5000,()=>req.destroy(Error('DNS lookup timed out')));req.on('error',reject);
+ });
+ const answers=(data.Answer||[]).filter(answer=>answer.type===1&&isIP(answer.data)===4);
+ const records=answers.map(answer=>({address:answer.data,family:4}));
+ if(records.length&&records.every(record=>publicAddress(record.address))){
+  if(dnsFallbackCache.size>=256)dnsFallbackCache.delete(dnsFallbackCache.keys().next().value);
+  dnsFallbackCache.set(hostname,{records,expires:Date.now()+Math.max(1,Math.min(300,...answers.map(answer=>Number(answer.TTL)||60)))*1000});
+ }
+ return records;
+}
+export async function resolvePublicAddresses(hostname,{resolver=lookup,fallback=dnsFallback}={}){
+ let records;
+ try{records=await resolver(hostname,{all:true,verbatim:true});}
+ catch(error){if(!['ENOTFOUND','EAI_AGAIN'].includes(error.code))throw error;records=await fallback(hostname);}
+ if(!records.length||records.some(record=>!publicAddress(record.address)))throw fail('DNS destination blocked',502);
+ return records;
+}
+async function safeLookup(hostname,options,callback){
+ try{const records=await resolvePublicAddresses(hostname);if(options.all)callback(null,records);else callback(null,records[0].address,records[0].family);}catch(error){callback(error);}
 }
 export async function fetchMedia(value, redirects = 0) {
   const url = mediaTarget(value);

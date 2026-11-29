@@ -103,7 +103,7 @@ export async function startRestreamServer(){
      const detail=await upstream.text();
      const reason=/Relay is busy/i.test(detail)?'relay-busy':/ENOTFOUND|EAI_AGAIN|getaddrinfo/i.test(detail)?'dns':/certificate|CERT_|SSL|TLS/i.test(detail)?'tls':/blocked/i.test(detail)?'blocked-target':/timed out|timeout/i.test(detail)?'timeout':/Upstream returned HTTP (\d+)/i.test(detail)?detail.match(/Upstream returned HTTP (\d+)/i)[0]:'relay-input-error';
      if(upstream.status===429){providerCooldownUntil=Date.now()+60000;cooldowns.set(input[1],providerCooldownUntil);}
-     lastInputFailure={status:upstream.status,reason,at:new Date().toISOString()};throw Error('Input unavailable');
+     lastInputFailure={channelId:input[1],status:upstream.status,reason,at:new Date().toISOString()};throw Error('Input unavailable');
     }
     const body=await upstream.text();if(!body.startsWith('#EXTM3U'))throw Error('Invalid input playlist');
     const absolute=value=>{const url=new URL(value,config.relayUrl);if(url.origin!==relayInternalOrigin||!/^\/hls\/[\w-]+\/(?:index\.m3u8|media\.ts)$/.test(url.pathname))throw Error('Invalid input asset');return url.href;};

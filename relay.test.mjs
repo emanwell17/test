@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
-import { createRelay, mediaTarget, publicAddress } from './relay.mjs';
+import { createRelay, mediaTarget, publicAddress, resolvePublicAddresses } from './relay.mjs';
 const source = 'https://vps-65a08dc7.vps.ovh.ca/svt/hls/324993.m3u8?t=test';
 const apiKey = 'operator-secret-test-abcdefghijklmnopqrstuvwxyz';
 const secret = 'relay-encryption-test-abcdefghijklmnopqrstuvwxyz';
@@ -113,4 +113,17 @@ test('relative HLS segments resolve against the final redirected playlist URL',a
  const created=await session(handler);const manifest=await call(handler,JSON.parse(created.body).path);
  const child=manifest.body.toString().split('\n').find(line=>line&&!line.startsWith('#'));
  assert.equal((await call(handler,child)).status,200);assert.equal(fetched.at(-1),'http://185.245.1.73/resolved/segment.ts');
+});
+
+test('DNS fallback handles resolver failures while rejecting private destinations',async()=>{
+ const missing=async()=>{throw Object.assign(Error('missing'),{code:'ENOTFOUND'});};
+ assert.deepEqual(await resolvePublicAddresses('sxcce.dpdns.org',{resolver:missing,fallback:async()=>[{address:'1.1.1.1',family:4}]}),[{address:'1.1.1.1',family:4}]);
+ await assert.rejects(resolvePublicAddresses('sxcce.dpdns.org',{resolver:missing,fallback:async()=>[{address:'127.0.0.1',family:4}]}),/blocked/);
+ await assert.rejects(resolvePublicAddresses('sxcce.dpdns.org',{resolver:async()=>[{address:'10.0.0.1',family:4}],fallback:async()=>{throw Error('must not bypass blocked DNS');}}),/blocked/);
+});
+
+test('new CNC c22s CDN is allowed only for provider segment paths',()=>{
+ const segment='https://8904163.c22s.cc/hlsr/token/a/b/3071/token/3071_100.ts';
+ assert.equal(mediaTarget(segment).hostname,'8904163.c22s.cc');
+ for(const bad of [segment.replace('c22s.cc','c22s.cc.evil.test'),segment.replace('/3071_100.ts','/other.ts'),segment+'?redirect=1','https://8904163.c22s.cc/admin'])assert.throws(()=>mediaTarget(bad));
 });
