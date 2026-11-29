@@ -28,7 +28,7 @@ export function cncChannels(metas){
  return [...result.values()];
 }
 export function matchingCncChannels(names,channels){
- const normalize=value=>channelIdentity(canonicalCncName(value).replace(/\s*·\s*(?:LIVE|HD|UHD|FHD)\s*$/i,'').replace(/\s*\[(?:BK|BACKUP)\]/gi,'').replace(/\bBACKUP\b/gi,''));
+ const normalize=value=>channelIdentity(canonicalCncName(value).replace(/\bARENA\s+(\d+)\s+PREMIUM\b/gi,'ARENA PREMIUM $1').replace(/\s*·\s*(?:LIVE|HD|UHD|FHD)\s*$/i,'').replace(/\s*\[(?:BK|BACKUP)\]/gi,'').replace(/\bBACKUP\b/gi,''));
  const selected=new Map();
  for(const wanted of names){
   const a=normalize(wanted);

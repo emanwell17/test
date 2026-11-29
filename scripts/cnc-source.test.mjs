@@ -30,3 +30,5 @@ test('CNC PPV event labels preserve the show title for direct event matching',as
  const result=prepareFixture({home:'WWE Survivor Series WarGames 2026',away:'',sport:'fight',eventId:'survivor',start:Date.now()},[],playlistIndex(entries));
  assert.equal(result.channels.length,1);assert(result.channels[0].name.startsWith('PPV: LIVE EVENT 01'));
 });
+
+test('Arena Premium number order matches while preserving Serbian region',()=>{const entries=cncChannels([meta('EXYU| ARENA 2 PREMIUM FHD SR'),meta('EXYU| ARENA 2 PREMIUM FHD BIH',2)]);assert.deepEqual(matchingCncChannels(['SR: ARENA PREMIUM 2 RAW'],entries).map(c=>c.name),['RS: ARENA 2 PREMIUM FHD']);});

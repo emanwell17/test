@@ -19,9 +19,13 @@ test('site uses Flix Events for names but only CNC URLs for selected playback',a
  try{
   const {listDailyChannels,playDailyChannel}=await import('./daily-channels.mjs');
   const fixture={home:'Velez Sarsfield',away:'Independiente',sport:'football',start:Date.now()};
-  const result=await listDailyChannels(fixture);
+  const cold=await listDailyChannels(fixture);assert.equal(cold.complete,false);
+  let result=cold;
+  for(let attempt=0;attempt<100&&!result.complete;attempt++){await new Promise(resolve=>setTimeout(resolve,5));result=await listDailyChannels(fixture);}
   assert.equal(result.channels.length,1);assert.equal(result.channels[0].name,'HR: ARENA SPORT 1 HD');assert.equal(result.channels[0].url,undefined);
-  const count=calls.length;await listDailyChannels(fixture);assert.equal(calls.length,count);
+  const count=calls.length;
+  const originalNow=Date.now;const later=originalNow()+11*60000;Date.now=()=>later;
+  try{await Promise.all(Array.from({length:20},()=>listDailyChannels(fixture)));assert.equal(calls.length,count);}finally{Date.now=originalNow;}
   const played=await playDailyChannel(result.key,result.channels[0].id);assert(played.url.includes('/hls/cnc-ticket/'));
   assert(!calls.some(url=>url.includes('must-not-open')||url.startsWith('https://sxcce.dpdns.org')));
  }finally{globalThis.fetch=original;await rm(directory,{recursive:true,force:true});}

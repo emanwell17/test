@@ -32,7 +32,7 @@ await new Promise((resolve,reject)=>{internal.once('error',reject);internal.list
 await startRestreamServer();
 const stopPreparation=startDailyPreparation();
 const {adminApi}=await import('./scripts/admin-api.mjs');
-const {adminPlaylist}=await import('./scripts/daily-channels.mjs');
+const {adminPlaylist,adminEventChannels}=await import('./scripts/daily-channels.mjs');
 const send=(res,status,data,cors={})=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store',...cors});res.end(JSON.stringify(data));};
 const publicServer=http.createServer(async(req,res)=>{
  const origin=req.headers.origin;const cors=origins.has(origin)?{'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Headers':'Content-Type, Authorization, X-Device-ID, Range','Access-Control-Allow-Methods':'GET, HEAD, POST, OPTIONS',Vary:'Origin'}:{};
@@ -42,7 +42,7 @@ const publicServer=http.createServer(async(req,res)=>{
  try{
   if(url.pathname==='/api/site-settings'||url.pathname.startsWith('/api/admin/site/')){
    let body='';if(req.method==='POST')for await(const chunk of req){body+=chunk;if(body.length>16000)throw Error('Request too large');}
-   const response=await adminApi(new Request(url,{method:req.method,headers:req.headers,...(req.method==='POST'?{body}:{})}),{playlist:adminPlaylist,listChannels:listDailyChannels});
+   const response=await adminApi(new Request(url,{method:req.method,headers:req.headers,...(req.method==='POST'?{body}:{})}),{playlist:adminPlaylist,listChannels:listDailyChannels,eventChannels:adminEventChannels});
    send(res,response.status,await response.json(),cors);return;
   }
   if(url.pathname==='/healthz'){send(res,200,{ok:true,version:'catalog-restream-v1',playbackProvider:process.env.CNC_MANIFEST_URL?'cnc':'flixnest',adminConfigured:Boolean(process.env.ADMIN_TOKEN),ffmpeg:true,configured:Boolean(process.env.IPTV_PLAYLIST_URL),features:['livescore','addon-fallback','daily-channels','shared-restream','shared-cached-relay','segment-prefetch','scorezone-only-origin','4k-premium','hevc-filter','site-admin']},cors);return;}

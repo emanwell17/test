@@ -3,7 +3,7 @@ import {channelIdentity} from '../src/daddy-matching.js';
 const normalize=value=>String(value||'').normalize('NFKD').replace(/\p{M}/gu,'').toLowerCase()
  .replace(/\bman utd\b/g,'manchester united').replace(/\bman city\b/g,'manchester city')
  .replace(/\bvelez sarsfield\b/g,'velez').replace(/\bolympiakos(?: piraeus)?\b/g,'olympiacos')
- .replace(/\bac milan\b/g,'milan').replace(/\b(?:fc|cf|afc|sc|ca)\b/g,' ')
+ .replace(/\binstituto cordoba\b/g,'instituto').replace(/\bac milan\b/g,'milan').replace(/\b(?:fc|cf|afc|sc|ca)\b/g,' ')
  .replace(/\bwargames\b/g,'war games').replace(/[^a-z0-9]+/g,' ').trim().replace(/\s+/g,' ');
 export function matchingFlixEvent(meta,fixture){
  const title=normalize(meta.name),home=normalize(fixture.home),away=normalize(fixture.away);

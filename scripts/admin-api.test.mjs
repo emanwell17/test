@@ -7,6 +7,7 @@ import {createHash} from 'node:crypto';
 
 test('admin controls persist, protect playlist access, and enforce removal and locks during playback',async()=>{
  const directory=await mkdtemp(join(tmpdir(),'scorezone-admin-'));
+ process.env.SCOREZONE_MANAGED_BACKEND='true';delete process.env.CNC_MANIFEST_URL;
  process.env.SCOREZONE_DATA_DIR=directory;process.env.ADMIN_TOKEN='test-admin-only';
  process.env.IPTV_PLAYLIST_URL='https://live.flixnest.app/u/test.strong/live/playlist.m3u8';
  const {adminApi}=await import('./admin-api.mjs');
@@ -28,6 +29,9 @@ test('admin controls persist, protect playlist access, and enforce removal and l
  const save=async body=>{const result=await request('admin/site/change',body);assert.equal(result.status,200,JSON.stringify(await result.clone().json()));const saved=await result.json();assert.equal(saved.settings.revision,saved.revision);assert(saved.settings.defaultLeagues);if(body.action==='stream'&&body.enabled){assert.equal(saved.channel.id,body.channelId);assert.equal(saved.channel.url,undefined);if(typeof body.locked==='boolean')assert.equal(saved.channel.locked,body.locked);}};
  try{
   assert.equal((await request('admin/site/playlist',null,'wrong')).status,401);
+  assert.equal((await request('admin/site/event-channels',fixture,'wrong')).status,401);
+  const eventResult=await request('admin/site/event-channels',fixture,'test-admin-only',{...dependencies,eventChannels:async value=>{assert.equal(value.home,fixture.home);return {broadcasters:[{name:'Arena Premium 2',channels:[{id:channel.id,name:'Arena 2 Premium'}]}]};}});
+  assert.equal(eventResult.status,200);assert.equal((await eventResult.json()).broadcasters[0].channels[0].id,channel.id);
   const login=await(await request('admin/site/login',{remember:true})).json();
   assert.match(login.token,/^SZA-/);assert(login.expiresAt>Date.now()+29*86400000);
   assert.equal((await request('admin/site/state',null,login.token)).status,200);

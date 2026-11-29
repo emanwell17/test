@@ -16,7 +16,7 @@ function fixtureFrom(body){
  if(!fixture.home||!sports.has(fixture.sport)||!Number.isSafeInteger(fixture.start)||fixture.start<946684800000||fixture.start>4102444800000)throw Error('Enter a sport, event name and valid start time');
  return fixture;
 }
-export async function adminApi(request,{playlist,listChannels,catalog=catalogApi,leagueDirectory=liveScoreLeagues}){
+export async function adminApi(request,{playlist,listChannels,eventChannels,catalog=catalogApi,leagueDirectory=liveScoreLeagues}){
  const url=new URL(request.url);
  if(url.pathname==='/api/site-settings'&&request.method==='GET')return Response.json(publicSettings(await adminSettings()));
  if(!url.pathname.startsWith('/api/admin/site/'))return null;
@@ -76,6 +76,7 @@ export async function adminApi(request,{playlist,listChannels,catalog=catalogApi
   if(request.method!=='POST')return Response.json({error:'Method not allowed'},{status:405});
   const text=await request.text();if(text.length>16000)throw Error('Request too large');
   const body=JSON.parse(text);
+  if(url.pathname.endsWith('/event-channels'))return Response.json(await eventChannels(fixtureFrom(body)));
   if(url.pathname.endsWith('/channels'))return Response.json(await listChannels(fixtureFrom(body)));
   if(!url.pathname.endsWith('/change'))throw Error('Unknown action');
   let fixture,sourceChannel;
