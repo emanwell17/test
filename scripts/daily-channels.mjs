@@ -1,3 +1,4 @@
+import {createFlixnestResolver,flixTokenExpiry} from './flixnest-resolver.mjs';
 import {setImmediate as yieldToRequests} from 'node:timers/promises';
 import {createCncCatalog,cncMediaUrl,matchingCncChannels} from './cnc-source.mjs';
 import {createFlixEventLookup} from './flix-event-channels.mjs';
@@ -317,19 +318,16 @@ async function discoverCncChannels(fixture){
  database.matches[key]=record;void save().catch(()=>{});
  return {key,channels:chosen.map(({url,...channel})=>channel),match:record.match,complete:true,waitingForEvent:!chosen.length&&fixture.start>Date.now()};
 }
+const resolveSelectedFlixnest=createFlixnestResolver({dataRoot});
 async function resolveSource(stableUrl){
  if(await configuredCncManifest()){if(cncMediaUrl(stableUrl))return stableUrl;throw Error('Channel source changed; refresh the match');}
  if(!flixChannelUrl(stableUrl))throw Error('Channel source changed; refresh the match');
- const r=await fetch(stableUrl,{signal:AbortSignal.timeout(45000)});
- try{
-  if(!r.ok)throw Error(`IPTV HTTP ${r.status}`);
-  const u=new URL(r.url);
-  if(u.protocol!=='https:'||u.hostname!=='vps-65a08dc7.vps.ovh.ca'||u.username||u.password||u.port||!/^\/(svt|trtv|d4k|dino|cloud)\/hls\/\d+\.m3u8$/.test(u.pathname))throw Error('Invalid playback source');
-  return u.href;
- }finally{await r.body?.cancel();}
+ return resolveSelectedFlixnest(stableUrl);
 }
+
 const relaySources=new Map();
 async function issueRelaySession(url,expiresAt){
+ const sourceExpiry=flixTokenExpiry(url);if(sourceExpiry)expiresAt=Math.min(expiresAt||Infinity,sourceExpiry);
  const remote=playbackRelay();
  const key=remote?.apiKey||await sessionApiKey();
  const r=await fetch(`${remote?.origin||relayInternalOrigin}/api/sessions`,{method:'POST',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:JSON.stringify({url,validate:false,...(expiresAt?{expiresAt}:{})}),signal:AbortSignal.timeout(15000),redirect:'error'});
@@ -347,11 +345,11 @@ async function createSession(url,reference){
 
  await ensureLocalRelay();
  const key=await sessionApiKey();
- const r=await fetch(`${relayInternalOrigin}/api/sessions`,{method:'POST',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:JSON.stringify({url,validate:false}),signal:AbortSignal.timeout(15000),redirect:'error'});
+ const r=await fetch(`${relayInternalOrigin}/api/sessions`,{method:'POST',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:JSON.stringify({url,validate:false,...(flixTokenExpiry(url)?{expiresAt:flixTokenExpiry(url)}:{})}),signal:AbortSignal.timeout(15000),redirect:'error'});
  if(!r.ok)throw Error('Relay unavailable');const s=await r.json();
  if(!/^\/hls\/[\w-]+\/index\.m3u8$/.test(s.path||'')||!(s.expiresAt>Date.now()))throw Error('Invalid relay session');
  await ensureLocalRestream();
- const response=await fetch(`${restreamInternalOrigin}/api/sessions`,{method:'POST',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:JSON.stringify({channelId:reference.id,relayUrl:`${relayInternalOrigin}${s.path}`,relayExpiresAt:s.expiresAt,sourceUrl:url}),signal:AbortSignal.timeout(10000)});
+ const response=await fetch(`${restreamInternalOrigin}/api/sessions`,{method:'POST',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:JSON.stringify({channelId:reference.id,relayUrl:`${relayInternalOrigin}${s.path}`,relayExpiresAt:s.expiresAt,expiresAt:s.expiresAt,sourceUrl:url}),signal:AbortSignal.timeout(10000)});
  if(!response.ok)throw Error('Restream unavailable');const restream=await response.json();
  if(!/^\/restream\/[\w.-]+\/index\.m3u8$/.test(restream.path||''))throw Error('Invalid restream reply');
  return {url:`${publicOrigin}${restream.path}`,expiresAt:restream.expiresAt};
