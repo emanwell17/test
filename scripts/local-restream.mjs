@@ -44,7 +44,8 @@ export async function startRestreamServer(){
  const issue=(id,expiresAt)=>{const body=Buffer.from(JSON.stringify({id,expiresAt})).toString('base64url');return body+'.'+sign(body);};
  const verify=token=>{try{const [body,sig]=token.split('.');if(!equal(sig||'',sign(body)))return null;const d=JSON.parse(Buffer.from(body,'base64url'));return /^[a-f0-9]{24}$/.test(d.id)&&d.expiresAt>Date.now()?d:null;}catch{return null;}};
  const send=(res,status,body,headers={})=>{res.writeHead(status,{'Cache-Control':'no-store',...headers});res.end(body);};
- const manager=createFeedManager({start:async(id,config,feed)=>{
+ const maxFeeds=Math.max(1,Math.min(64,Number(process.env.RESTREAM_MAX_FEEDS)||24));
+ const manager=createFeedManager({maxFeeds,idleMs:30000,start:async(id,config,feed)=>{
   const dir=join(root,id);await mkdir(dir,{recursive:true});
   // Delete individual files only inside this channel's generated directory.
   if(!resolve(dir).startsWith(resolve(root)+ '\\')&&!resolve(dir).startsWith(resolve(root)+'/'))throw Error('Invalid output path');
@@ -68,7 +69,7 @@ export async function startRestreamServer(){
   if(req.method==='OPTIONS')return send(res,204,'',cors);
   const u=new URL(req.url,'http://restream.local');
   try{
-   if(u.pathname==='/healthz')return send(res,200,JSON.stringify({ok:true,activeFeeds:manager.count(),feedCapacity:8,lastFeedFailure}),{...cors,'Content-Type':'application/json'});
+   if(u.pathname==='/healthz')return send(res,200,JSON.stringify({ok:true,activeFeeds:manager.count(),feedCapacity:maxFeeds,lastFeedFailure}),{...cors,'Content-Type':'application/json'});
    if(u.pathname==='/api/sessions'&&req.method==='POST'){
     if(!equal(String(req.headers.authorization||'').replace(/^Bearer\s+/i,''),apiKey))return send(res,401,'Unauthorized',cors);
     let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>8192)throw Error('Request too large');}
@@ -120,7 +121,7 @@ export async function startRestreamServer(){
     if(range){const start=+range[1],end=Math.min(range[2]?+range[2]:bytes.length-1,bytes.length-1);if(start>end)return send(res,416,'',cors);headers['Content-Range']=`bytes ${start}-${end}/${bytes.length}`;headers['Content-Length']=end-start+1;return send(res,206,req.method==='HEAD'?'':bytes.subarray(start,end+1),headers);}
    }
    headers['Content-Length']=bytes.length;return send(res,200,req.method==='HEAD'?'':bytes,headers);
-  }catch(error){failure(/capacity/.test(error.message)?'feed-capacity':/Input stopped/.test(error.message)?'input-stopped':/Input unavailable/.test(error.message)?'input-unavailable':'feed-request-failed');return send(res,502,'Restream temporarily unavailable',cors);}
+  }catch(error){failure(/capacity/.test(error.message)?'feed-capacity':/Input stopped/.test(error.message)?'input-stopped':/Input unavailable/.test(error.message)?'input-unavailable':'feed-request-failed');return send(res,/capacity/.test(error.message)?503:502,'Restream temporarily unavailable',{...cors,...(/capacity/.test(error.message)?{'Retry-After':'5'}:{})});}
  });
  const cleanup=setInterval(()=>manager.sweep(),10000);cleanup.unref();
  const diskCleanup=setInterval(async()=>{

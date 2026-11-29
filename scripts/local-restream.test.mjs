@@ -16,3 +16,11 @@ test('different channels have separate ingests with bounded capacity',async()=>{
  await Promise.all([manager.get('one',{}),manager.get('two',{})]);
  assert.equal(manager.count(),2);await assert.rejects(manager.get('three',{}),/capacity/);manager.stop();
 });
+
+test('larger configured capacity serves more than eight distinct channels and reclaims idle slots',async()=>{
+ let time=0,starts=0,stops=0;
+ const manager=createFeedManager({maxFeeds:24,idleMs:30000,now:()=>time,start:async()=>{starts++;return {stop(){stops++;}};}});
+ await Promise.all(Array.from({length:24},(_,i)=>manager.get('channel-'+i,{})));
+ assert.equal(starts,24);await assert.rejects(manager.get('overflow',{}),/capacity/);
+ time=31000;manager.sweep();assert.equal(stops,24);await manager.get('new-channel',{});assert.equal(manager.count(),1);manager.stop();
+});
