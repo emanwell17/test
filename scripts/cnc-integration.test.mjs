@@ -17,15 +17,12 @@ test('site uses Flix Events for names but only CNC URLs for selected playback',a
   throw Error('Unexpected network request: '+new URL(url).hostname);
  };
  try{
-  const {listDailyChannels,playDailyChannel,listTelevisionChannels,playTelevisionChannel}=await import('./daily-channels.mjs');
+  const {listDailyChannels,playDailyChannel}=await import('./daily-channels.mjs');
   const fixture={home:'Velez Sarsfield',away:'Independiente',sport:'football',start:Date.now()};
   const result=await listDailyChannels(fixture);
   assert.equal(result.channels.length,1);assert.equal(result.channels[0].name,'HR: ARENA SPORT 1 HD');assert.equal(result.channels[0].url,undefined);
   const count=calls.length;await listDailyChannels(fixture);assert.equal(calls.length,count);
   const played=await playDailyChannel(result.key,result.channels[0].id);assert(played.url.includes('/hls/cnc-ticket/'));
-  const tv=await listTelevisionChannels();assert.equal(tv.channels.length,3);assert(tv.channels.every(c=>!c.url));
-  const locked=tv.channels.find(c=>c.locked);assert(locked);await assert.rejects(playTelevisionChannel(locked.id,null),error=>error.status===403);
-  const before=calls.length;await playTelevisionChannel(result.channels[0].id,null);assert.equal(calls.length,before,'TV reuses the selected channel session');
   assert(!calls.some(url=>url.includes('must-not-open')||url.startsWith('https://sxcce.dpdns.org')));
  }finally{globalThis.fetch=original;await rm(directory,{recursive:true,force:true});}
 });

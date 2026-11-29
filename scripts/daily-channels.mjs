@@ -8,7 +8,7 @@ import {streamTier,excludedCodec} from '../shared/stream-tier.js';
 import {addonFixture} from '../src/addon-fixture.js';
 import {catalogApi} from './catalog-api.mjs';
 import {adminSettings,fixtureDisabled} from './admin-store.mjs';
-import {fixtureIdentity,orderChannels,playlistCountry} from '../shared/admin-catalog.js';
+import {fixtureIdentity,orderChannels} from '../shared/admin-catalog.js';
 import {addonCatalogUrl} from './addon-catalog-source.mjs';
 import {ensureLocalRelay,ensureLocalRestream} from './local-relay-process.mjs';
 import {readFile,writeFile,mkdir,rename} from 'node:fs/promises';
@@ -331,15 +331,3 @@ export function startDailyPreparation(){
  return ()=>clearInterval(timer);
 }
 
-export async function listTelevisionChannels(){
- if(!await configuredCncManifest())throw Error('Configure CNC_MANIFEST_URL to enable the new TV source');
- const expiresAt=Date.now()+86400000;
- return {channels:(await adminPlaylist()).map(channel=>({id:channel.id,name:channel.name,locked:streamTier(channel).locked,genres:['Live TV',playlistCountry(channel.name)||'Other'],expiresAt}))};
-}
-export async function playTelevisionChannel(channelId,access){
- if(!await configuredCncManifest())throw Error('Configure CNC_MANIFEST_URL to enable the new TV source');
- const channel=(await adminPlaylist()).find(channel=>channel.id===channelId);if(!channel)throw Error('Unknown channel');
- await load();const fixture={home:channel.name,away:'',sport:'other',eventId:'cnc-tv:'+channelId,start:0};const key=fixtureKey(fixture);
- database.matches[key]={fixture,channels:[channel],playbackProvider:'cnc',checkedAt:Date.now(),preparedDay:day()};
- return playDailyChannel(key,channelId,access);
-}
