@@ -28,7 +28,7 @@ export async function startRestreamServer(){
  const secret=process.env.RELAY_SECRET,apiKey=process.env.SESSION_API_KEY;
  if(!secret||!apiKey)throw Error('Restream credentials missing');
  const root=managed?join(tmpdir(),'scorezone-restream'):join(dataRoot,'restream');await mkdir(root,{recursive:true});
- const configs=new Map();let lastFeedFailure=null;
+ const configs=new Map();let lastFeedFailure=null,lastProcessFailure=null;
  const failure=(reason,extra={})=>{lastFeedFailure={reason,at:new Date().toISOString(),...extra};};
  try{
   const stored=JSON.parse(await readFile(join(root,'inputs.json'),'utf8'));
@@ -58,7 +58,7 @@ export async function startRestreamServer(){
   child.on('error',error=>{feed.stopped=true;failure('ffmpeg-start',{code:error.code||'unknown'});});
   child.on('exit',(code,signal)=>{
    const expected=feed.stopped;feed.stopped=true;
-   if(!expected){const reason=/403|forbidden/i.test(lastError)?'upstream-forbidden':/404|not found/i.test(lastError)?'upstream-not-found':/timed? out|timeout/i.test(lastError)?'upstream-timeout':/invalid data|invalid input/i.test(lastError)?'invalid-input':/connection refused|connection reset|http error|server returned/i.test(lastError)?'upstream-connection':'ffmpeg-exit';failure(reason,{code,signal:signal||null});}
+   if(!expected){const reason=/403|forbidden/i.test(lastError)?'upstream-forbidden':/404|not found/i.test(lastError)?'upstream-not-found':/timed? out|timeout/i.test(lastError)?'upstream-timeout':/invalid data|invalid input/i.test(lastError)?'invalid-input':/connection refused|connection reset|http error|server returned/i.test(lastError)?'upstream-connection':'ffmpeg-exit';lastProcessFailure={reason,code,signal:signal||null,at:new Date().toISOString(),tags:[['input-open',/Error opening input|Error when loading first segment/i],['no-video',/matches no streams|does not contain any stream/i],['memory',/Cannot allocate memory|out of memory/i],['disk-full',/No space left/i],['protocol',/not on whitelist|Protocol not found/i],['http-502',/502 Bad Gateway|HTTP error 502/i],['http-403',/403 Forbidden|HTTP error 403/i],['http-401',/401 Unauthorized|HTTP error 401/i],['codec',/unsupported codec|codec not currently supported/i],['invalid-input',/Invalid data/i]].filter(([,pattern])=>pattern.test(lastError)).map(([tag])=>tag)};failure(reason,{code,signal:signal||null});}
   });
   feed.dir=dir;feed.child=child;
   return {stop:()=>{child.kill();}};
@@ -69,7 +69,7 @@ export async function startRestreamServer(){
   if(req.method==='OPTIONS')return send(res,204,'',cors);
   const u=new URL(req.url,'http://restream.local');
   try{
-   if(u.pathname==='/healthz')return send(res,200,JSON.stringify({ok:true,activeFeeds:manager.count(),feedCapacity:maxFeeds,lastFeedFailure}),{...cors,'Content-Type':'application/json'});
+   if(u.pathname==='/healthz')return send(res,200,JSON.stringify({ok:true,activeFeeds:manager.count(),feedCapacity:maxFeeds,lastFeedFailure,lastProcessFailure}),{...cors,'Content-Type':'application/json'});
    if(u.pathname==='/api/sessions'&&req.method==='POST'){
     if(!equal(String(req.headers.authorization||'').replace(/^Bearer\s+/i,''),apiKey))return send(res,401,'Unauthorized',cors);
     let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>8192)throw Error('Request too large');}
