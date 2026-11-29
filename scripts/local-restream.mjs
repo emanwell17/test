@@ -114,7 +114,7 @@ export async function startRestreamServer(){
    const access=media&&verify(media[1]);if(!access)return send(res,401,'Playback expired',cors);
    if(!['GET','HEAD'].includes(req.method))return send(res,405,'Method not allowed',cors);
    const config=configs.get(access.id);if(!config)return send(res,404,'Select channel again',cors);
-   const waitUntil=Math.max(cooldowns.get(access.id)||0,!manager.has(access.id)?providerCooldownUntil:0);
+   const waitUntil=cooldowns.get(access.id)||0;
    if(waitUntil>Date.now())return send(res,503,'Provider cooling down',{...cors,'Retry-After':String(Math.ceil((waitUntil-Date.now())/1000))});
    const feed=await manager.get(access.id,config);
    let bytes;
