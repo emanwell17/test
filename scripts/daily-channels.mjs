@@ -33,6 +33,11 @@ async function load(){
     database.version=cacheVersion;
    }
   }catch{database={version:cacheVersion,day:'',matches:{},completedSports:[]};}
+  const provider=await configuredCncManifest()?'cnc':'flixnest';
+  if(database.sourceProvider!==provider){
+   for(const record of Object.values(database.matches)){record.channels=(record.channels||[]).filter(channel=>provider==='cnc'?cncMediaUrl(channel.url):flixChannelUrl(channel.url));record.preparedDay='';}
+   database.sourceProvider=provider;database.completedSports=[];
+  }
   return database;
  })();
  return loaded;
@@ -133,7 +138,7 @@ export async function prepareDailyChannels(){
   }
   if(database.day!==today){
    const carry=Object.fromEntries(Object.entries(database.matches).filter(([,m])=>includeCatalogEvent({timestamp:Number(m.fixture.start),status:''})));
-   database={version:cacheVersion,day:today,matches:carry,completedSports:[]};
+   database={version:cacheVersion,sourceProvider:database.sourceProvider,day:today,matches:carry,completedSports:[]};
   }
   for(const record of Object.values(database.matches))await storeFixture(record.fixture,source);
   await save();
@@ -193,30 +198,33 @@ export async function adminPlaylist(options){
  const index=await loadPlaylist(options);
  return [...index.values()].flat();
 }
+const flixChannelUrl=value=>{try{const u=new URL(value);return u.origin==='https://live.flixnest.app'&&!u.username&&!u.password&&/^\/u\/[A-Za-z0-9_.-]+\/live\/stream\/[^/]+\.m3u8$/.test(u.pathname);}catch{return false;}};
 export async function adminEventChannels(fixture){
- if(!await configuredCncManifest())throw Error('CNCVerse is not configured');
+ const cnc=Boolean(await configuredCncManifest());
  if(!eventLookup){const u=new URL(await configuredPlaylistUrl());const account=u.pathname.split('/')[2].split('.')[0];eventLookup=createFlixEventLookup({base:'https://flixnest.app/flix-streams/u/'+account});}
  const names=await eventLookup(fixture);
- await loadPlaylist();
+ const index=await loadPlaylist();
  const queries=[...new Set(names.map(name=>channelIdentity(name).name.split(' ')[0]).filter(Boolean))].slice(0,8);
- for(const query of queries)await cncCatalog.search(query);
- const all=await cncCatalog();
+ if(cnc)for(const query of queries)await cncCatalog.search(query);
+ const all=cnc?await cncCatalog():[...index.values()].flat();
  return {broadcasters:names.map(name=>({name,channels:matchingCncChannels([name],all).map(channel=>{const {url,...safe}=streamTier(channel);return safe;})}))};
 }
 export async function configuredChannels(fixture,channels,{playlist=adminPlaylist}={}){
  const settings=await adminSettings();
  if(fixtureDisabled(fixture,settings))return [];
  const rules=settings.streams[fixtureIdentity(fixture)]||{};
- const entries=new Map(channels.map(channel=>[channel.id,channel]));
+ const cnc=Boolean(await configuredCncManifest());
+ const allowed=channel=>cnc?Boolean(cncMediaUrl(channel.url)):flixChannelUrl(channel.url);
+ const entries=new Map(channels.filter(allowed).map(channel=>[channel.id,channel]));
  const additions=Object.entries(rules).filter(([id,rule])=>rule.enabled&&!entries.has(id));
  if(additions.length){
   const missing=[];
   for(const [id,rule]of additions){
    const saved=rule.channel;
-   if(saved?.id===id&&saved.name&&saved.url&&(!await configuredCncManifest()||cncMediaUrl(saved.url)))entries.set(id,saved);
+   if(saved?.id===id&&saved.name&&saved.url&&allowed(saved))entries.set(id,saved);
    else missing.push(id);
   }
-  if(missing.length){const index=new Map((await playlist()).map(entry=>[entry.id,entry]));for(const id of missing){const entry=index.get(id);if(entry)entries.set(id,entry);}}
+  if(missing.length){const index=new Map((await playlist()).map(entry=>[entry.id,entry]));for(const id of missing){const entry=index.get(id);if(entry&&allowed(entry))entries.set(id,entry);}}
  }
  const result=[...entries.values()].filter(channel=>rules[channel.id]?.enabled!==false&&!excludedCodec(channel)).map(channel=>streamTier({...channel,...(typeof rules[channel.id]?.locked==='boolean'?{adminLocked:rules[channel.id].locked}:{})}));
  return orderChannels(result,settings.streamOrder?.[fixtureIdentity(fixture)]||[]);
@@ -306,8 +314,8 @@ async function discoverCncChannels(fixture){
  return {key,channels:chosen.map(({url,...channel})=>channel),match:record.match,complete:true,waitingForEvent:!chosen.length&&fixture.start>Date.now()};
 }
 async function resolveSource(stableUrl){
- if(cncMediaUrl(stableUrl))return stableUrl;
- if(await configuredCncManifest())throw Error('Channel source changed; refresh the match');
+ if(await configuredCncManifest()){if(cncMediaUrl(stableUrl))return stableUrl;throw Error('Channel source changed; refresh the match');}
+ if(!flixChannelUrl(stableUrl))throw Error('Channel source changed; refresh the match');
  const r=await fetch(stableUrl,{signal:AbortSignal.timeout(45000)});
  try{
   if(!r.ok)throw Error(`IPTV HTTP ${r.status}`);
@@ -339,7 +347,7 @@ async function createSession(url,reference){
  if(!r.ok)throw Error('Relay unavailable');const s=await r.json();
  if(!/^\/hls\/[\w-]+\/index\.m3u8$/.test(s.path||'')||!(s.expiresAt>Date.now()))throw Error('Invalid relay session');
  await ensureLocalRestream();
- const response=await fetch(`${restreamInternalOrigin}/api/sessions`,{method:'POST',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:JSON.stringify({channelId:reference.id,relayUrl:`${relayInternalOrigin}${s.path}`,relayExpiresAt:s.expiresAt,...(cncMediaUrl(url)?{sourceUrl:url}:{})}),signal:AbortSignal.timeout(10000)});
+ const response=await fetch(`${restreamInternalOrigin}/api/sessions`,{method:'POST',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:JSON.stringify({channelId:reference.id,relayUrl:`${relayInternalOrigin}${s.path}`,relayExpiresAt:s.expiresAt,sourceUrl:url}),signal:AbortSignal.timeout(10000)});
  if(!response.ok)throw Error('Restream unavailable');const restream=await response.json();
  if(!/^\/restream\/[\w.-]+\/index\.m3u8$/.test(restream.path||''))throw Error('Invalid restream reply');
  return {url:`${publicOrigin}${restream.path}`,expiresAt:restream.expiresAt};

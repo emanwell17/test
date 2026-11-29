@@ -7,6 +7,7 @@ import {createHmac,timingSafeEqual} from 'node:crypto';
 import {mkdir,readFile,readdir,unlink,writeFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {join,resolve} from 'node:path';
+const restreamSource=value=>{if(cncMediaUrl(value))return value;try{const u=new URL(value);return u.origin==='https://vps-65a08dc7.vps.ovh.ca'&&!u.username&&!u.password&&!u.hash&&/^\/(svt|trtv|d4k|dino|cloud)\/hls\/\d+\.m3u8$/.test(u.pathname)?u.href:null;}catch{return null;}};
 const ORIGINS=new Set(['https://scorezonetv.live','https://www.scorezonetv.live','https://scorezone.cv','https://scorezonetv.cv','http://192.168.0.164:5173','http://localhost:5173','http://127.0.0.1:5173','http://192.168.0.164:5174','http://localhost:5174','http://127.0.0.1:5174']);
 export function createFeedManager({start,now=Date.now,idleMs=60000,maxFeeds=8}){
  const feeds=new Map();
@@ -35,7 +36,7 @@ export async function startRestreamServer(){
   const stored=JSON.parse(await readFile(join(root,'inputs.json'),'utf8'));
   for(const [id,config]of Object.entries(stored)){
    const u=new URL(config.relayUrl);
-   if(/^[a-f0-9]{24}$/.test(id)&&u.origin===relayInternalOrigin&&/^\/hls\/[\w-]+\/index\.m3u8$/.test(u.pathname)&&!u.search&&!u.hash&&!u.username&&!u.password)configs.set(id,{relayUrl:u.href,...(cncMediaUrl(config.sourceUrl)?{sourceUrl:config.sourceUrl,relayExpiresAt:Number(config.relayExpiresAt)||0}:{})});
+   if(/^[a-f0-9]{24}$/.test(id)&&u.origin===relayInternalOrigin&&/^\/hls\/[\w-]+\/index\.m3u8$/.test(u.pathname)&&!u.search&&!u.hash&&!u.username&&!u.password)configs.set(id,{relayUrl:u.href,...(restreamSource(config.sourceUrl)?{sourceUrl:config.sourceUrl,relayExpiresAt:Number(config.relayExpiresAt)||0}:{})});
   }
  }catch{}
  let persist=Promise.resolve();
@@ -79,7 +80,7 @@ export async function startRestreamServer(){
     if(data.relayUrl){
      const url=new URL(data.relayUrl);
      if(url.origin!==relayInternalOrigin||!/^\/hls\/[\w-]+\/index\.m3u8$/.test(url.pathname)||url.search||url.hash||url.username||url.password)throw Error('Invalid source');
-     if(data.sourceUrl&&!cncMediaUrl(data.sourceUrl))throw Error('Invalid source');
+     if(data.sourceUrl&&!restreamSource(data.sourceUrl))throw Error('Invalid source');
      configs.set(data.channelId,{relayUrl:url.href,...(data.sourceUrl?{sourceUrl:data.sourceUrl,relayExpiresAt:Number(data.relayExpiresAt)||0}:{})});await saveInputs();
     }else if(!configs.has(data.channelId))throw Error('Unknown channel');
     const expiresAt=Math.min(Date.now()+600000,Number(data.expiresAt)||Infinity);

@@ -1,6 +1,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {mkdtemp,rm} from 'node:fs/promises';import {tmpdir} from 'node:os';import {join} from 'node:path';
 test('site uses Flix Events for names but only CNC URLs for selected playback',async()=>{
+ process.env.PLAYBACK_PROVIDER='cnc';
  const directory=await mkdtemp(join(tmpdir(),'scorezone-cnc-site-'));
  process.env.SCOREZONE_DATA_DIR=directory;process.env.SCOREZONE_MANAGED_BACKEND='true';process.env.SCOREZONE_VIDEO_MODE='edge';
  process.env.CNC_MANIFEST_URL='https://cncverse.dpdns.org/u/'+('a'.repeat(32))+'/manifest.json';

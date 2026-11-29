@@ -40,6 +40,7 @@ export function playbackRelay(){
 }
 
 export async function configuredCncManifest(){
+ if((process.env.PLAYBACK_PROVIDER||'flixnest')!=='cnc')return null;
  let value=process.env.CNC_MANIFEST_URL;
  if(!value&&!managed){
   try{const text=await readFile(new URL('../deploy/pxxl-relay/.env',import.meta.url),'utf8');value=text.match(/^CNC_MANIFEST_URL\s*=\s*(.+)$/m)?.[1]?.trim().replace(/^['"]|['"]$/g,'');}catch{}
