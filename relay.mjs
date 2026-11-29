@@ -1,3 +1,4 @@
+import {Agent,fetch as upstreamFetch} from 'undici';
 import { createCipheriv, createDecipheriv, createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { BlockList, isIP } from 'node:net';
 import { lookup } from 'node:dns/promises';
@@ -60,35 +61,17 @@ export async function resolvePublicAddresses(hostname,{resolver=lookup,fallback=
 async function safeLookup(hostname,options,callback){
  try{const records=await resolvePublicAddresses(hostname);if(options.all)callback(null,records);else callback(null,records[0].address,records[0].family);}catch(error){callback(error);}
 }
-export async function fetchMedia(value, redirects = 0) {
-  const url = mediaTarget(value);
-  if (redirects > 3) throw fail('Too many upstream redirects', 502);
-  return new Promise((resolve, reject) => {
-    const req = (url.protocol === 'https:' ? https : http).get(url, {
-      lookup: safeLookup,
-      headers: { Accept: '*/*', 'Accept-Encoding': 'identity', 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36' },
-    }, response => {
-      const status = response.statusCode || 502;
-      if ([301,302,303,307,308].includes(status) && response.headers.location) {
-        response.resume();
-        try { const next = mediaTarget(new URL(response.headers.location, url).href); fetchMedia(next.href, redirects + 1).then(resolve, reject); }
-        catch (error) { reject(error); }
-        return;
-      }
-      if (status < 200 || status >= 300) { response.resume(); reject(fail(`Upstream returned HTTP ${status}`, status >= 400 && status < 600 ? status : 502)); return; }
-      const chunks = []; let size = 0;
-      response.on('data', chunk => {
-        size += chunk.length;
-        if (size > 32 * 1024 * 1024) response.destroy(fail('Media object exceeds 32 MiB', 502));
-        else chunks.push(chunk);
-      });
-      response.on('error', reject);
-      response.on('end', () => resolve({ url:url.href, body: Buffer.concat(chunks), type: String(response.headers['content-type'] || 'application/octet-stream') }));
-    });
-    const timeout = setTimeout(() => req.destroy(fail('Upstream timed out', 504)), 60000);
-    req.on('close', () => clearTimeout(timeout));
-    req.on('error', reject);
-  });
+const upstreamAgent=new Agent({connect:{lookup:safeLookup}});
+export async function fetchMedia(value,redirects=0){
+ const url=mediaTarget(value);if(redirects>3)throw fail('Too many upstream redirects',502);
+ const response=await upstreamFetch(url,{dispatcher:upstreamAgent,redirect:'manual',signal:AbortSignal.timeout(60000),headers:{Accept:'*/*','Accept-Encoding':'identity','User-Agent':'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'}});
+ if([301,302,303,307,308].includes(response.status)&&response.headers.get('location')){
+  const next=mediaTarget(new URL(response.headers.get('location'),url).href);await response.body?.cancel();return fetchMedia(next.href,redirects+1);
+ }
+ if(!response.ok){await response.body?.cancel();throw fail(`Upstream returned HTTP ${response.status}`,response.status>=400&&response.status<600?response.status:502);}
+ const chunks=[];let size=0;
+ if(response.body)for await(const chunk of response.body){size+=chunk.length;if(size>32*1024*1024)throw fail('Media object exceeds 32 MiB',502);chunks.push(Buffer.from(chunk));}
+ return {url:url.href,body:Buffer.concat(chunks),type:response.headers.get('content-type')||'application/octet-stream'};
 }
 
 export function createRelay({ secret, apiKey, allowedOrigins = [], ttlSeconds = 600, cacheBytes = 64 * 1024 * 1024, maxConcurrent=64, prefetchSegments=true, fetcher = fetchMedia, now = Date.now } = {}) {
