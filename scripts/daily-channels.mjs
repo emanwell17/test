@@ -61,7 +61,9 @@ async function loadPlaylist({refresh=false,query=''}={}){
   try{
    const stored=JSON.parse(await readFile(new URL('playlist-index.json',root),'utf8'));
    if(stored.version===cacheVersion&&stored.fingerprint===fingerprint&&Array.isArray(stored.entries)&&Date.now()-stored.savedAt<7*86400000){
-    const text=stored.entries.map(entry=>`#EXTINF:-1,${entry.provider?entry.provider+' · ':''}${entry.name}\n${entry.url}`).join('\n');
+    const prefix=url.replace(/playlist\.m3u8$/,'stream/');
+    const selected=process.env.FLIXNEST_ALL_PROVIDERS==='true'?stored.entries:stored.entries.filter(entry=>entry.url.startsWith(prefix));
+    const text=selected.map(entry=>`#EXTINF:-1,${entry.provider?entry.provider+' · ':''}${entry.name}\n${entry.url}`).join('\n');
     const entries=parsePlaylist(text,url);
     if(entries.length)dailyPlaylist={day:stored.day,index:playlistIndex(entries)};
    }
