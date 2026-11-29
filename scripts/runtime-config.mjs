@@ -38,3 +38,14 @@ export function playbackRelay(){
  if(!apiKey)throw Error('PLAYBACK_RELAY_API_KEY is not configured');
  return {origin,apiKey};
 }
+
+export async function configuredCncManifest(){
+ let value=process.env.CNC_MANIFEST_URL;
+ if(!value&&!managed){
+  try{const text=await readFile(new URL('../deploy/pxxl-relay/.env',import.meta.url),'utf8');value=text.match(/^CNC_MANIFEST_URL\s*=\s*(.+)$/m)?.[1]?.trim().replace(/^['"]|['"]$/g,'');}catch{}
+ }
+ if(!value)return null;
+ const url=new URL(value);
+ if(url.origin!=='https://cncverse.dpdns.org'||!/^\/u\/[a-f0-9]{32}\/manifest\.json$/.test(url.pathname)||url.search||url.hash||url.username||url.password)throw Error('Invalid CNC manifest configuration');
+ return url.href;
+}

@@ -1,4 +1,6 @@
-import {managed,dataRoot,publicOrigin,sessionApiKey,configuredPlaylistUrl,relayInternalOrigin,restreamInternalOrigin,playbackRelay} from './runtime-config.mjs';
+import {createCncCatalog,cncMediaUrl,matchingCncChannels} from './cnc-source.mjs';
+import {createFlixEventLookup} from './flix-event-channels.mjs';
+import {managed,dataRoot,publicOrigin,sessionApiKey,configuredPlaylistUrl,configuredCncManifest,relayInternalOrigin,restreamInternalOrigin,playbackRelay} from './runtime-config.mjs';
 import {pathToFileURL} from 'node:url';
 import {join,sep} from 'node:path';
 import {createHash} from 'node:crypto';
@@ -6,7 +8,7 @@ import {streamTier,excludedCodec} from '../shared/stream-tier.js';
 import {addonFixture} from '../src/addon-fixture.js';
 import {catalogApi} from './catalog-api.mjs';
 import {adminSettings,fixtureDisabled} from './admin-store.mjs';
-import {fixtureIdentity,orderChannels} from '../shared/admin-catalog.js';
+import {fixtureIdentity,orderChannels,playlistCountry} from '../shared/admin-catalog.js';
 import {addonCatalogUrl} from './addon-catalog-source.mjs';
 import {ensureLocalRelay,ensureLocalRestream} from './local-relay-process.mjs';
 import {readFile,writeFile,mkdir,rename} from 'node:fs/promises';
@@ -17,8 +19,8 @@ const root=pathToFileURL(join(dataRoot,'daily-channels')+sep);
 const sports={football:'soccer',basketball:'basketball','american-football':'american-football',hockey:'hockey',baseball:'baseball','motor-sports':'motorsport',fight:'boxing',tennis:'tennis',rugby:'rugby-union',golf:'golf',billiards:'billiards',afl:'afl',darts:'darts',cricket:'cricket',other:'other'};
 const day=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Lagos',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 let loaded, database, preparing, timer, resources, resourcePending;
-const cacheVersion = 19;
-let dailyPlaylist, playlistPending;
+const cacheVersion = 20;
+let dailyPlaylist, playlistPending,cncCatalog,cncManifest,eventLookup;
 let playlistDiskPending, playlistRetryAt=0;
 async function get(url,type='json') { const r=await fetch(url,{signal:AbortSignal.timeout(25000)});if(!r.ok){const error=Error(`Upstream HTTP ${r.status}`);error.status=r.status;throw error;}return type==='text'?r.text():r.json(); }
 async function load(){
@@ -37,7 +39,15 @@ async function load(){
 }
 let saving=Promise.resolve();
 function save(){saving=saving.catch(()=>{}).then(async()=>{await mkdir(root,{recursive:true});await writeFile(new URL(`current-${process.pid}.tmp`,root),JSON.stringify(database));await rename(new URL(`current-${process.pid}.tmp`,root),new URL('current.json',root));});return saving;}
-async function loadPlaylist({refresh=false}={}){
+async function loadPlaylist({refresh=false,query=''}={}){
+ const manifest=await configuredCncManifest();
+ if(manifest){
+  if(cncManifest!==manifest){cncManifest=manifest;cncCatalog=createCncCatalog({manifestUrl:manifest,dataRoot});}
+  let entries=await cncCatalog({refresh});
+  if(query.length>=3&&!entries.some(channel=>channel.name.toLowerCase().includes(query.toLowerCase()))){await cncCatalog.search(query);entries=await cncCatalog();}
+  dailyPlaylist={day:day(),index:playlistIndex(entries)};
+  return dailyPlaylist.index;
+ }
  const today=day();
  const url=await configuredPlaylistUrl();
  const fingerprint=createHash('sha256').update(url).digest('hex');
@@ -106,7 +116,7 @@ async function prepareAddonSport(sport, source){
 function storeFixture(fixture,source){
  const key=fixtureKey(fixture);
  const prepared=prepareFixture(fixture,source.events,source.index);
- if(!prepared.channels.length&&!source.scheduleAvailable&&database.matches[key]?.channels.length)return;
+ if(!prepared.channels.length&&!source.scheduleAvailable&&database.matches[key]?.channels.length&&(!cncManifest||database.matches[key].channels.every(c=>cncMediaUrl(c.url))))return;
  database.matches[key]={...prepared,preparedDay:day()};
 }
 export async function prepareDailyChannels(){
@@ -203,6 +213,7 @@ export async function listDailyChannels(fixture){
  return {...result,channels:channels.map(({url,...channel})=>channel),...(channels.length?{complete:true,waitingForEvent:false}:{})};
 }
 async function automaticDailyChannels(fixture){
+ if(await configuredCncManifest())return cncDailyChannels(fixture);
  await load();const key=fixtureKey(fixture);const saved=database.matches[key];
  const savedChannels=saved?.channels.filter(c=>!excludedCodec(c));
  if(savedChannels?.length)return {key,channels:prioritizeChannels(savedChannels).map(streamTier).map(({url,...c})=>c),match:saved.match,complete:true};
@@ -224,7 +235,42 @@ async function automaticDailyChannels(fixture){
  void prepareDailyChannels().catch(()=>{});
  return {key,channels:[],match:null,complete:false};
 }
+async function cncDailyChannels(fixture){
+ await load();const key=fixtureKey(fixture),saved=database.matches[key];
+ if(saved?.playbackProvider==='cnc'&&saved.checkedAt>Date.now()-(saved.channels.length?10*60000:30000))return {key,channels:saved.channels.map(({url,...c})=>c),match:saved.match,complete:true};
+ let index=await loadPlaylist(),all=[...index.values()].flat();
+ const eventQuery=String(fixture.home).normalize('NFKD').replace(/\p{M}/gu,'').split(/[^A-Za-z0-9]+/).find(word=>word.length>=4&&!/^(?:united|city|games|series)$/i.test(word));
+ if(eventQuery){try{await cncCatalog.search(eventQuery);all=await cncCatalog();index=playlistIndex(all);}catch{}}
+ const prepared=prepareFixture(fixture,resources?.events||[],index);
+ const channels=new Map(prepared.channels.filter(c=>cncMediaUrl(c.url)).map(c=>[c.id,c]));
+ try{
+  if(!eventLookup){const u=new URL(await configuredPlaylistUrl());const account=u.pathname.split('/')[2].split('.')[0];eventLookup=createFlixEventLookup({base:'https://flixnest.app/flix-streams/u/'+account});}
+  const names=await eventLookup(fixture);
+  const missing=[...new Set(names.filter(name=>!matchingCncChannels([name],all).length).map(name=>channelIdentity(name).name.replace(/sportdigital/g,'sport digital')).filter(Boolean))].slice(0,12);
+  for(let offset=0;offset<missing.length;offset+=3)await Promise.all(missing.slice(offset,offset+3).map(query=>cncCatalog.search(query).catch(()=>[])));
+  all=await cncCatalog();
+  for(const channel of matchingCncChannels(names,all))channels.set(channel.id,streamTier(channel));
+ }catch{}
+ if(!channels.size){
+  try{
+   const source=await inputs();
+   const {matchDaddyEvent}=await import('../src/daddy-matching.js');const event=matchDaddyEvent(source.events,fixture);
+   const queries=[...new Set((event?.channels||[]).map(wanted=>channelIdentity(wanted.name).name.replace(/sportdigital/g,'sport digital')).filter(Boolean))].slice(0,8);
+   for(let offset=0;offset<queries.length;offset+=3)await Promise.all(queries.slice(offset,offset+3).map(query=>cncCatalog.search(query).catch(()=>[])));
+   all=await cncCatalog();index=playlistIndex(all);
+   for(const channel of matchingCncChannels((event?.channels||[]).map(c=>c.name),all))channels.set(channel.id,streamTier(channel));
+   for(const channel of prepareFixture(fixture,source.events,index).channels)channels.set(channel.id,channel);
+  }catch{}
+ }
+ const selected=prioritizeChannels([...channels.values()]);
+ const chosen=selected.slice(0,8);for(const channel of selected)if(channel.locked&&!chosen.some(c=>c.id===channel.id))chosen.push(channel);
+ const record={fixture,channels:chosen,match:prepared.match,playbackProvider:'cnc',checkedAt:Date.now(),preparedDay:day()};
+ database.matches[key]=record;void save().catch(()=>{});
+ return {key,channels:chosen.map(({url,...channel})=>channel),match:record.match,complete:true,waitingForEvent:!chosen.length&&fixture.start>Date.now()};
+}
 async function resolveSource(stableUrl){
+ if(cncMediaUrl(stableUrl))return stableUrl;
+ if(await configuredCncManifest())throw Error('Channel source changed; refresh the match');
  const r=await fetch(stableUrl,{signal:AbortSignal.timeout(45000)});
  try{
   if(!r.ok)throw Error(`IPTV HTTP ${r.status}`);
@@ -261,16 +307,6 @@ async function createSession(url,reference){
  return {url:`${publicOrigin}${restream.path}`,expiresAt:restream.expiresAt};
 }
 const resolvePlayback=createPlaybackResolver({resolveSource,createSession});
-const backgrounds=new Map();
-function prepareRemaining(matchKey,selectedId){
- if(backgrounds.has(matchKey))return;
- const job=(async()=>{
-  for(const channel of database.matches[matchKey]?.channels||[]){
-   if(channel.id===selectedId || excludedCodec(channel))continue;
-   try{await resolvePlayback(channel);}catch{}
-  }
- })().finally(()=>backgrounds.delete(matchKey));backgrounds.set(matchKey,job);
-}
 export async function playDailyChannel(matchKey,channelId,access=null){
  await load();const record=database.matches[matchKey];
  const reference=record&&(await configuredChannels(record.fixture,record.channels||[])).find(c=>c.id===channelId);
@@ -287,12 +323,23 @@ export async function playDailyChannel(matchKey,channelId,access=null){
   if(!r.ok)throw Error('Restream unavailable');const ticket=await r.json();
   session={url:`${publicOrigin}${ticket.path}`,expiresAt:ticket.expiresAt};
  }
- // Background work begins only after a selected channel has been prioritised.
- setTimeout(()=>prepareRemaining(matchKey,channelId),0).unref();
  return {...session,id:reference.id,name:reference.name,locked:streamTier(reference).locked};
 }
 export function startDailyPreparation(){
  void prepareDailyChannels().catch(()=>{});
  timer=setInterval(()=>{void prepareDailyChannels().catch(()=>{});},5*60000);timer.unref();
  return ()=>clearInterval(timer);
+}
+
+export async function listTelevisionChannels(){
+ if(!await configuredCncManifest())throw Error('Configure CNC_MANIFEST_URL to enable the new TV source');
+ const expiresAt=Date.now()+86400000;
+ return {channels:(await adminPlaylist()).map(channel=>({id:channel.id,name:channel.name,locked:streamTier(channel).locked,genres:['Live TV',playlistCountry(channel.name)||'Other'],expiresAt}))};
+}
+export async function playTelevisionChannel(channelId,access){
+ if(!await configuredCncManifest())throw Error('Configure CNC_MANIFEST_URL to enable the new TV source');
+ const channel=(await adminPlaylist()).find(channel=>channel.id===channelId);if(!channel)throw Error('Unknown channel');
+ await load();const fixture={home:channel.name,away:'',sport:'other',eventId:'cnc-tv:'+channelId,start:0};const key=fixtureKey(fixture);
+ database.matches[key]={fixture,channels:[channel],playbackProvider:'cnc',checkedAt:Date.now(),preparedDay:day()};
+ return playDailyChannel(key,channelId,access);
 }

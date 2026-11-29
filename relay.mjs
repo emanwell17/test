@@ -20,7 +20,13 @@ export function mediaTarget(value, root = false) {
   const host = url.hostname.replace(/^\[|\]$/g, '');
   if (url.username || url.password || url.port || url.hash) throw fail('Invalid media address');
   if (root) {
-    if (url.protocol !== 'https:' || host !== 'vps-65a08dc7.vps.ovh.ca' || !/^\/(?:svt|trtv|d4k|dino|cloud)\/hls\/\d+\.m3u8$/i.test(url.pathname)) throw fail('Use a direct IPTV HLS link from the configured provider');
+    const old=url.protocol==='https:'&&host==='vps-65a08dc7.vps.ovh.ca'&&/^\/(?:svt|trtv|d4k|dino|cloud)\/hls\/\d+\.m3u8$/i.test(url.pathname);
+    const cnc=url.protocol==='https:'&&host==='sxcce.dpdns.org'&&/^\/live\/\d+\.m3u8$/.test(url.pathname)&&!url.search;
+    if(!old&&!cnc)throw fail('Use a direct IPTV HLS link from the configured provider');
+  } else if(host==='sxcce.dpdns.org'){
+    if(url.protocol!=='https:'||!/^\/live\/\d+\.m3u8$/.test(url.pathname)||url.search)throw fail('Media path blocked',502);
+  } else if(/^\d+\.t\d{2}m\.cc$/.test(host)){
+    if(!['http:','https:'].includes(url.protocol)||!/^\/hlsr\/[^/]+\/[^/]+\/[^/]+\/(\d+)\/[^/]+\/\1_\d+\.ts$/.test(url.pathname)||url.search)throw fail('Media path blocked',502);
   } else if (isIP(host)) {
     // These addresses are accepted ONLY from a provider playlist, and are sealed
     // into a server-created token. There is no public URL-fetch endpoint.

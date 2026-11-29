@@ -5,7 +5,8 @@ const broadcastAliases = {'as roma':'roma','vfb stuttgart':'stuttgart','bayern m
 const team = value => { const name = key(value).replace(/\bfc\b/g, '').trim(); return broadcastAliases[name] || aliases[name] || name; };
 export function matchesSingleEvent(name, fixture) {
   const clean=value=>key(value).replace(/\bformula one\b|\bf1\b/g,'formula 1').replace(/\bmexican\b/g,'mexico').replace(/\bmoto gp\b/g,'motogp').replace(/\bqualification\b/g,'qualifying');
-  const wanted=clean(fixture.home),actual=clean(name),context=clean(fixture.competition||'');
+  const wanted=clean(fixture.home).replace(/\bwargames\b/g,'war games'),actual=clean(name).replace(/\bwargames\b/g,'war games'),context=clean(fixture.competition||'');
+  if(fixture.sport==='fight'&&/\bpost show\b/.test(actual)&&!/\bpost show\b/.test(wanted))return false;
   if(fixture.sport==='motor-sports'){
     const series=value=>value.match(/\b(?:formula 1|motogp|moto2|moto3)\b/)?.[0];
     const expected=series(wanted)||series(context);
@@ -21,7 +22,7 @@ export function matchesSingleEvent(name, fixture) {
     const show=wanted.match(/\b(smackdown|raw|nxt|dynamite|collision|rampage)\b/)?.[0];
     if(show)return actual.split(' ').includes(show);
   }
-  const tokens=wanted.split(' ').filter(t=>t.length>2&&!['live','the','round','day'].includes(t));
+  const tokens=wanted.split(' ').filter(t=>t.length>2&&!/^20\d{2}$/.test(t)&&!['live','the','round','day'].includes(t));
   return tokens.length>=2&&tokens.every(token=>actual.split(' ').includes(token));
 }
 export function matchesIptvEvent(name, fixture) {
@@ -141,7 +142,7 @@ export function matchDaddyEvent(events, fixture) {
   const sameOccurrence=found.filter(event=>Math.abs(event.timestamp-closest.timestamp)<=(away?30:90)*60000);
   return { ...closest, channels: [...new Map(sameOccurrence.flatMap(e => e.channels).filter(c => !/^event\b|not listed/i.test(c.name)).map(c => [key(c.name), c])).values()] };
 }
-const regions = { austria:'at', at:'at', sr:'rs', slovakia:'sk', sk:'sk', denmark:'dk', dk:'dk', romania:'ro', ro:'ro', netherlands:'nl', nl:'nl', brazil:'br', br:'br', australia:'au', au:'au', switzerland:'ch', ch:'ch', belgium:'be', be:'be', greece:'gr', gr:'gr', uk:'uk', gb:'uk', usa:'us', us:'us', france:'fr', fr:'fr', portugal:'pt', pt:'pt', poland:'pl', pl:'pl', croatia:'hr', hr:'hr', serbia:'rs', rs:'rs', argentina:'ar', ar:'ar', bulgaria:'bg', bg:'bg', turkey:'tr', tr:'tr', spain:'es', es:'es', italy:'it', it:'it', germany:'de', de:'de', canada:'ca', ca:'ca', israel:'il', il:'il', cz:'cz', mena:'mena' };
+const regions = { india:'in', in:'in', pakistan:'pk', pk:'pk', bangladesh:'bd', bd:'bd', nz:'nz', za:'za', ae:'ae', sa:'sa', si:'si', ba:'ba', hu:'hu', ireland:'ie', ie:'ie',  austria:'at', at:'at', sr:'rs', slovakia:'sk', sk:'sk', denmark:'dk', dk:'dk', romania:'ro', ro:'ro', netherlands:'nl', nl:'nl', brazil:'br', br:'br', australia:'au', au:'au', switzerland:'ch', ch:'ch', belgium:'be', be:'be', greece:'gr', gr:'gr', uk:'uk', gb:'uk', usa:'us', us:'us', france:'fr', fr:'fr', portugal:'pt', pt:'pt', poland:'pl', pl:'pl', croatia:'hr', hr:'hr', serbia:'rs', rs:'rs', argentina:'ar', ar:'ar', bulgaria:'bg', bg:'bg', turkey:'tr', tr:'tr', spain:'es', es:'es', italy:'it', it:'it', germany:'de', de:'de', canada:'ca', ca:'ca', israel:'il', il:'il', cz:'cz', mena:'mena' };
 export function channelIdentity(value) {
   let name = key(String(value).normalize('NFKC')).replace(/\b(?:fhd|uhd|hd|sd|4k|8k|raw|hevc|h265|1080p|720p|2160p|3840p|50fps|60fps)\b\+?/g, '').replace(/([a-z])(\d)/g, '$1 $2').replace(/\b(?:sports?)\s*(\d+)/g, 'sport $1').replace(/\bsports\b/g, 'sport').replace(/\s+/g, ' ').trim();
   const tokens = name.split(' '), locations = [...new Set(tokens.filter(t => regions[t]).map(t => regions[t]))];

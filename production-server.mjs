@@ -16,7 +16,7 @@ if(!process.env.FFMPEG_PATH){
 const ffmpeg=spawnSync(process.env.FFMPEG_PATH,['-version'],{windowsHide:true,stdio:'ignore'}).status===0;
 if(!ffmpeg)throw Error('FFmpeg is required for shared restreaming');
 const {relayPort,restreamPort}=await import('./scripts/runtime-config.mjs');
-const [{createRelay},{startRestreamServer},{startDailyPreparation,listDailyChannels,playDailyChannel},{localPremiumAccess},{catalogApi}]=await Promise.all([
+const [{createRelay},{startRestreamServer},{startDailyPreparation,listDailyChannels,playDailyChannel,listTelevisionChannels,playTelevisionChannel},{localPremiumAccess},{catalogApi}]=await Promise.all([
  import('./relay.mjs'),import('./scripts/local-restream.mjs'),import('./scripts/daily-channels.mjs'),import('./scripts/local-premium-access.mjs'),import('./scripts/catalog-api.mjs'),
 ]);
 let adminOrigin='';
@@ -45,11 +45,17 @@ const publicServer=http.createServer(async(req,res)=>{
    const response=await adminApi(new Request(url,{method:req.method,headers:req.headers,...(req.method==='POST'?{body}:{})}),{playlist:adminPlaylist,listChannels:listDailyChannels});
    send(res,response.status,await response.json(),cors);return;
   }
-  if(url.pathname==='/healthz'){send(res,200,{ok:true,version:'catalog-restream-v1',adminConfigured:Boolean(process.env.ADMIN_TOKEN),ffmpeg:true,configured:Boolean(process.env.IPTV_PLAYLIST_URL),features:['livescore','addon-fallback','daily-channels','shared-restream','shared-cached-relay','segment-prefetch','scorezone-only-origin','4k-premium','hevc-filter','site-admin']},cors);return;}
+  if(url.pathname==='/healthz'){send(res,200,{ok:true,version:'catalog-restream-v1',playbackProvider:process.env.CNC_MANIFEST_URL?'cnc':'flixnest',adminConfigured:Boolean(process.env.ADMIN_TOKEN),ffmpeg:true,configured:Boolean(process.env.IPTV_PLAYLIST_URL),features:['livescore','addon-fallback','daily-channels','shared-restream','shared-cached-relay','segment-prefetch','scorezone-only-origin','4k-premium','hevc-filter','site-admin']},cors);return;}
   if(url.pathname.startsWith('/restream/')){
    if(!['GET','HEAD'].includes(req.method)){send(res,405,{error:'Method not allowed'},cors);return;}
    const upstream=http.request({hostname:'127.0.0.1',port:restreamPort,path:req.url,method:req.method,headers:{...(origin?{Origin:origin}:{}),...(req.headers.range?{Range:req.headers.range}:{})}},response=>{res.writeHead(response.statusCode,response.headers);response.pipe(res);});
    upstream.on('error',()=>{if(!res.headersSent)send(res,502,{error:'Restream unavailable'},cors);else res.destroy();});res.on('close',()=>upstream.destroy());upstream.end();return;
+  }
+  if(url.pathname==='/api/tv/channels'&&req.method==='GET'){send(res,200,await listTelevisionChannels(),cors);return;}
+  if(url.pathname==='/api/tv/playback'&&req.method==='POST'){
+   let text='';for await(const chunk of req){text+=chunk;if(text.length>2048)throw Error('Request too large');}
+   const {channelId}=JSON.parse(text);if(!/^[a-f0-9]{24}$/.test(channelId||'')){send(res,400,{error:'Invalid channel'},cors);return;}
+   send(res,200,await playTelevisionChannel(channelId,await localPremiumAccess(req.headers)),cors);return;
   }
   if(url.pathname==='/api/matches/channels'&&req.method==='GET'){
    const fixture=Object.fromEntries(url.searchParams);
