@@ -147,7 +147,7 @@ export async function prepareDailyChannels(){
     const previousFeed=await get(`https://prod-cdn-public-api.livescore.com/v1/api/app/date/${slug}/${previous.toISOString().slice(0,10).replaceAll('-','')}/0.0?locale=en&MD=1`).catch(()=>({Stages:[]}));
     const settings=await adminSettings();
     for(const event of [...normalizeLiveScore(previousFeed,sport,settings),...normalizeLiveScore(feed,sport,settings)].filter(e=>includeCatalogEvent(e))){
-     const fixture={home:event.home_team_name,away:event.away_team_name,sport,start:event.timestamp,competition:event._league};
+     const fixture={home:event.home_team_name,away:event.away_team_name,sport,start:event.timestamp,competition:event._league,country:event._country||''};
      await storeFixture(fixture,source);
     }
     database.completedSports.push(sport);await save();

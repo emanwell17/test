@@ -16,6 +16,11 @@ test('admin controls persist, protect playlist access, and enforce removal and l
  const {selectedLeague}=await import('../src/livescore-catalog.js');
  const {fixtureKey,channelKey}=await import('./daily-channel-core.mjs');
  const {listDailyChannels,playDailyChannel,adminPlaylist}=await import('./daily-channels.mjs');
+ const brazilOnly={matches:[],leagues:[{sport:'football',country:'Brazil',name:'Serie A',enabled:false}]};
+ assert.equal(fixtureDisabled({sport:'football',competition:'Serie A',country:'Italy'},brazilOnly),false);
+ assert.equal(fixtureDisabled({sport:'football',competition:'Serie A',country:'Brazil'},brazilOnly),true);
+ assert.equal(fixtureDisabled({sport:'football',competition:'Serie A'},brazilOnly),false);
+ assert.equal(fixtureDisabled({sport:'football',competition:'Serie A',country:'Italy'},{matches:[],leagues:[{sport:'football',country:'',name:'Serie A',enabled:false}]}),true);
  const fixture={sport:'football',home:'Admin Home',away:'Admin Away',competition:'Test League',start:Date.now()};
  const source='https://live.flixnest.app/u/test.strong/live/stream/123.m3u8';
  const channel={id:channelKey(source),name:'UK: TEST SPORT HD',url:source};

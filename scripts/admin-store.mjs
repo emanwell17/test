@@ -19,5 +19,5 @@ export function updateAdminSettings(change){
 }
 export function fixtureDisabled(fixture,settings){
   return settings.matches.some(record=>!record.enabled&&fixtureIdentity(record)===fixtureIdentity(fixture)) ||
-    settings.leagues.some(rule=>!rule.enabled&&rule.sport===fixture.sport&&rule.name.toLowerCase()===String(fixture.competition||'').toLowerCase());
+    settings.leagues.some(rule=>!rule.enabled&&rule.sport===fixture.sport&&rule.name.toLowerCase()===String(fixture.competition||'').toLowerCase()&&(!rule.country||rule.country.toLowerCase().split('|').includes(String(fixture.country||fixture._country||'').trim().toLowerCase())));
 }

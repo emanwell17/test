@@ -12,7 +12,7 @@ const sports=new Set([...Object.keys(LEAGUES),'billiards','afl','darts','other']
 const slugs={football:'soccer',hockey:'hockey',rugby:'rugby-union','motor-sports':'motorsport',fight:'boxing'};
 const clean=(value,max=200)=>typeof value==='string'&&value.trim().length<=max?value.trim():'';
 function fixtureFrom(body){
- const fixture={home:clean(body.home),away:clean(body.away),sport:clean(body.sport),start:Number(body.start),competition:clean(body.competition),eventId:clean(body.eventId,250)};
+ const fixture={home:clean(body.home),away:clean(body.away),sport:clean(body.sport),start:Number(body.start),competition:clean(body.competition),country:clean(body.country),eventId:clean(body.eventId,250)};
  if(!fixture.home||!sports.has(fixture.sport)||!Number.isSafeInteger(fixture.start)||fixture.start<946684800000||fixture.start>4102444800000)throw Error('Enter a sport, event name and valid start time');
  return fixture;
 }
