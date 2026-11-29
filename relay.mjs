@@ -31,7 +31,7 @@ export function mediaTarget(value, root = false) {
     // These addresses are accepted ONLY from a provider playlist, and are sealed
     // into a server-created token. There is no public URL-fetch endpoint.
     if (!publicAddress(host) || !['http:', 'https:'].includes(url.protocol)) throw fail('Media destination blocked', 502);
-  } else if (host !== 'vps-65a08dc7.vps.ovh.ca' || url.protocol !== 'https:') throw fail('Media host blocked', 502);
+  } else if (host !== 'vps-65a08dc7.vps.ovh.ca' || url.protocol !== 'https:') throw fail('Media host blocked: '+host, 502);
   return url;
 }
 const dnsFallbackCache=new Map();
@@ -95,7 +95,7 @@ export function createRelay({ secret, apiKey, allowedOrigins = [], ttlSeconds = 
   if (String(secret || '').length < 32 || String(apiKey || '').length < 24 || String(secret).startsWith('replace-with') || String(apiKey).startsWith('replace-with')) throw new Error('Configure RELAY_SECRET (32+ characters) and SESSION_API_KEY (24+ characters)');
   const key = createHash('sha256').update(secret).digest(), cache = new Map(), pending = new Map(), tokens = new Map();
   const expectedKey = createHash('sha256').update(apiKey).digest();
-  let used = 0, active = 0;
+  let used = 0, active = 0;const recentFailures=new Map();
   function authorized(value) { return timingSafeEqual(expectedKey, createHash('sha256').update(String(value || '')).digest()); }
   function seal(payload) {
     const text = JSON.stringify(payload), old = tokens.get(text);
@@ -138,7 +138,12 @@ export function createRelay({ secret, apiKey, allowedOrigins = [], ttlSeconds = 
       return entry;
     })();
     pending.set(url, job);
-    try { return await job; } finally { pending.delete(url); active--; }
+    try { return await job; } catch(error){
+      const u=new URL(url);const channel=u.pathname.match(/(?:live\/|\/)(\d+)(?:\.m3u8$|_\d+\.ts$)/)?.[1]||'';
+      const reason=/blocked/i.test(error.message)?'blocked':/timed out|timeout/i.test(error.message)?'timeout':'fetch-failed';
+      const info={host:u.hostname,channel,status:error.status||502,code:error.code||'',reason,...(/Media host blocked: ([a-z0-9.-]+)/i.test(error.message)?{blockedHost:error.message.match(/Media host blocked: ([a-z0-9.-]+)/i)[1]}:{}),at:new Date().toISOString()};
+      recentFailures.delete(u.hostname+':'+channel);recentFailures.set(u.hostname+':'+channel,info);while(recentFailures.size>32)recentFailures.delete(recentFailures.keys().next().value);throw error;
+    } finally { pending.delete(url); active--; }
   }
   function rewrite(text, source, expires) {
     const proxy = value => {
@@ -167,7 +172,7 @@ export function createRelay({ secret, apiKey, allowedOrigins = [], ttlSeconds = 
     if (origin && !sameOrigin && !allowedOrigins.includes(origin)) return send(res, 403, 'Origin not allowed');
     if (req.method === 'OPTIONS') return send(res, 204, '', cors);
     try {
-      if (route.pathname === '/healthz') return send(res, 200, JSON.stringify({ ok: true, cacheBytes: used, cachedObjects: cache.size, activeRequests: active }), { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      if (route.pathname === '/healthz') return send(res, 200, JSON.stringify({ ok: true, cacheBytes: used, cachedObjects: cache.size, activeRequests: active,recentFailures:[...recentFailures.values()] }), { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
       if (route.pathname === '/api/sessions' && req.method === 'POST') {
         if (!authorized(String(req.headers.authorization || '').replace(/^Bearer\s+/i, ''))) return send(res, 401, 'Session API key required', { ...cors, 'Cache-Control': 'no-store' });
         const chunks = []; let size = 0;
