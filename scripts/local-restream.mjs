@@ -1,3 +1,4 @@
+import {cncMediaUrl} from './cnc-source.mjs';
 import {dataRoot,managed,relayInternalOrigin,restreamInternalOrigin,restreamPort} from './runtime-config.mjs';
 import {tmpdir} from 'node:os';
 import http from 'node:http';
@@ -6,14 +7,14 @@ import {createHmac,timingSafeEqual} from 'node:crypto';
 import {mkdir,readFile,readdir,unlink,writeFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {join,resolve} from 'node:path';
-const ORIGINS=new Set(['https://scorezonetv.live','https://www.scorezonetv.live','http://192.168.0.164:5173','http://localhost:5173','http://127.0.0.1:5173','http://192.168.0.164:5174','http://localhost:5174','http://127.0.0.1:5174']);
+const ORIGINS=new Set(['https://scorezonetv.live','https://www.scorezonetv.live','https://scorezone.cv','https://scorezonetv.cv','http://192.168.0.164:5173','http://localhost:5173','http://127.0.0.1:5173','http://192.168.0.164:5174','http://localhost:5174','http://127.0.0.1:5174']);
 export function createFeedManager({start,now=Date.now,idleMs=60000,maxFeeds=8}){
  const feeds=new Map();
  return {
   async get(id,config){
    let feed=feeds.get(id);
    if(feed?.stopped){feeds.delete(id);feed=null;}
-   if(!feed){if(feeds.size>=maxFeeds)throw Error('Restream capacity reached');feed={id,lastSeen:now(),stopped:false};feeds.set(id,feed);feed.ready=Promise.resolve().then(()=>start(id,config,feed)).then(control=>{feed.control=control;return feed;}).catch(error=>{feeds.delete(id);throw error;});}
+   if(!feed){if(feeds.size>=maxFeeds)throw Error('Restream capacity reached');feed={id,lastSeen:now(),stopped:false};feeds.set(id,feed);feed.ready=Promise.resolve().then(()=>start(id,config,feed)).then(control=>{feed.control=control;if(feed.stopped)control.stop();return feed;}).catch(error=>{feeds.delete(id);throw error;});}
    feed.lastSeen=now();return feed.ready;
   },
   touch(id){const f=feeds.get(id);if(f)f.lastSeen=now();},
@@ -32,7 +33,7 @@ export async function startRestreamServer(){
   const stored=JSON.parse(await readFile(join(root,'inputs.json'),'utf8'));
   for(const [id,config]of Object.entries(stored)){
    const u=new URL(config.relayUrl);
-   if(/^[a-f0-9]{24}$/.test(id)&&u.origin===relayInternalOrigin&&/^\/hls\/[\w-]+\/index\.m3u8$/.test(u.pathname)&&!u.search&&!u.hash&&!u.username&&!u.password)configs.set(id,{relayUrl:u.href});
+   if(/^[a-f0-9]{24}$/.test(id)&&u.origin===relayInternalOrigin&&/^\/hls\/[\w-]+\/index\.m3u8$/.test(u.pathname)&&!u.search&&!u.hash&&!u.username&&!u.password)configs.set(id,{relayUrl:u.href,...(cncMediaUrl(config.sourceUrl)?{sourceUrl:config.sourceUrl,relayExpiresAt:Number(config.relayExpiresAt)||0}:{})});
   }
  }catch{}
  let persist=Promise.resolve();
@@ -71,7 +72,8 @@ export async function startRestreamServer(){
     if(data.relayUrl){
      const url=new URL(data.relayUrl);
      if(url.origin!==relayInternalOrigin||!/^\/hls\/[\w-]+\/index\.m3u8$/.test(url.pathname)||url.search||url.hash||url.username||url.password)throw Error('Invalid source');
-     configs.set(data.channelId,{relayUrl:url.href});await saveInputs();
+     if(data.sourceUrl&&!cncMediaUrl(data.sourceUrl))throw Error('Invalid source');
+     configs.set(data.channelId,{relayUrl:url.href,...(data.sourceUrl?{sourceUrl:data.sourceUrl,relayExpiresAt:Number(data.relayExpiresAt)||0}:{})});await saveInputs();
     }else if(!configs.has(data.channelId))throw Error('Unknown channel');
     const expiresAt=Math.min(Date.now()+600000,Number(data.expiresAt)||Infinity);
     if(expiresAt<=Date.now())return send(res,403,'Access expired',cors);
@@ -82,6 +84,13 @@ export async function startRestreamServer(){
    if(input){
     if(origin||!['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress))return send(res,403,'Internal input only');
     const config=configs.get(input[1]);if(!config)return send(res,404,'Unavailable');
+    // Refresh internal authorization without opening a second video feed.
+    if(config.sourceUrl&&!(config.relayExpiresAt>Date.now()+30000)){
+     const response=await fetch(`${relayInternalOrigin}/api/sessions`,{method:'POST',headers:{Authorization:`Bearer ${apiKey}`,'Content-Type':'application/json'},body:JSON.stringify({url:config.sourceUrl,validate:false}),signal:AbortSignal.timeout(10000)});
+     if(!response.ok)throw Error('Input authorization unavailable');const ticket=await response.json();
+     if(!/^\/hls\/[\w-]+\/index\.m3u8$/.test(ticket.path||'')||!(ticket.expiresAt>Date.now()))throw Error('Invalid input authorization');
+     config.relayUrl=relayInternalOrigin+ticket.path;config.relayExpiresAt=ticket.expiresAt;
+    }
     const upstream=await fetch(config.relayUrl,{signal:AbortSignal.timeout(65000)});if(!upstream.ok)throw Error('Input unavailable');
     const body=await upstream.text();if(!body.startsWith('#EXTM3U'))throw Error('Invalid input playlist');
     const absolute=value=>{const url=new URL(value,config.relayUrl);if(url.origin!==relayInternalOrigin||!/^\/hls\/[\w-]+\/(?:index\.m3u8|media\.ts)$/.test(url.pathname))throw Error('Invalid input asset');return url.href;};

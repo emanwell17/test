@@ -44,7 +44,7 @@ async function loadPlaylist({refresh=false,query=''}={}){
  if(manifest){
   if(cncManifest!==manifest){cncManifest=manifest;cncCatalog=createCncCatalog({manifestUrl:manifest,dataRoot});}
   let entries=await cncCatalog({refresh});
-  if(query.length>=3&&!entries.some(channel=>channel.name.toLowerCase().includes(query.toLowerCase()))){await cncCatalog.search(query);entries=await cncCatalog();}
+  if(refresh&&query.length>=3&&!entries.some(channel=>channel.name.toLowerCase().includes(query.toLowerCase()))){await cncCatalog.search(query);entries=await cncCatalog();}
   dailyPlaylist={day:day(),index:playlistIndex(entries)};
   return dailyPlaylist.index;
  }
@@ -267,7 +267,7 @@ async function discoverCncChannels(fixture){
  const key=fixtureKey(fixture);
  let index=await loadPlaylist(),all=[...index.values()].flat();
  const eventQuery=String(fixture.home).normalize('NFKD').replace(/\p{M}/gu,'').split(/[^A-Za-z0-9]+/).find(word=>word.length>=4&&!/^(?:united|city|games|series)$/i.test(word));
- if(eventQuery){try{await cncCatalog.search(eventQuery);all=await cncCatalog();index=playlistIndex(all);}catch{}}
+ if(eventQuery&&!prepareFixture(fixture,resources?.events||[],index).channels.length){try{await cncCatalog.search(eventQuery);all=await cncCatalog();index=playlistIndex(all);}catch{}}
  const prepared=prepareFixture(fixture,resources?.events||[],index);
  const channels=new Map(prepared.channels.filter(c=>cncMediaUrl(c.url)).map(c=>[c.id,c]));
  try{
@@ -317,8 +317,9 @@ async function issueRelaySession(url,expiresAt){
  if(!/^\/hls\/[\w-]+\/index\.m3u8$/.test(ticket.path||'')||!(ticket.expiresAt>Date.now()))throw Error('Invalid relay session');
  return ticket;
 }
+const sharedVideo=()=>!managed||process.env.SCOREZONE_VIDEO_MODE!=='edge';
 async function createSession(url,reference){
- if(managed){
+ if(managed&&!sharedVideo()){
   const ticket=await issueRelaySession(url);
   relaySources.set(reference.id,url);
   return {url:`${playbackRelay()?.origin||publicOrigin}${ticket.path}`,expiresAt:ticket.expiresAt};
@@ -330,7 +331,7 @@ async function createSession(url,reference){
  if(!r.ok)throw Error('Relay unavailable');const s=await r.json();
  if(!/^\/hls\/[\w-]+\/index\.m3u8$/.test(s.path||'')||!(s.expiresAt>Date.now()))throw Error('Invalid relay session');
  await ensureLocalRestream();
- const response=await fetch(`${restreamInternalOrigin}/api/sessions`,{method:'POST',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:JSON.stringify({channelId:reference.id,relayUrl:`${relayInternalOrigin}${s.path}`}),signal:AbortSignal.timeout(10000)});
+ const response=await fetch(`${restreamInternalOrigin}/api/sessions`,{method:'POST',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:JSON.stringify({channelId:reference.id,relayUrl:`${relayInternalOrigin}${s.path}`,relayExpiresAt:s.expiresAt,...(cncMediaUrl(url)?{sourceUrl:url}:{})}),signal:AbortSignal.timeout(10000)});
  if(!response.ok)throw Error('Restream unavailable');const restream=await response.json();
  if(!/^\/restream\/[\w.-]+\/index\.m3u8$/.test(restream.path||''))throw Error('Invalid restream reply');
  return {url:`${publicOrigin}${restream.path}`,expiresAt:restream.expiresAt};
@@ -342,7 +343,7 @@ export async function playDailyChannel(matchKey,channelId,access=null){
  if(!reference || excludedCodec(reference))throw Error('Unknown channel');
  if(streamTier(reference).locked && (!access?.premium || access.expiresAt<=Date.now())){const error=Error('Premium required');error.status=403;throw error;}
  let session=await resolvePlayback(reference);
- if(streamTier(reference).locked && managed){
+ if(streamTier(reference).locked && managed&&!sharedVideo()){
   const source=relaySources.get(reference.id);if(!source)throw Error('Select channel again');
   const ticket=await issueRelaySession(source,access.expiresAt);
   session={url:`${playbackRelay()?.origin||publicOrigin}${ticket.path}`,expiresAt:ticket.expiresAt};

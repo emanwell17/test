@@ -21,7 +21,7 @@ test('CNC matching preserves country and channel number and rejects ambiguous re
 test('CNC discovery coalesces requests, caches metadata and restores it after restart',async()=>{
  const directory=await mkdtemp(join(tmpdir(),'scorezone-cnc-'));let calls=0;
  const options={manifestUrl:'https://cncverse.dpdns.org/u/'+('a'.repeat(32))+'/manifest.json',dataRoot:directory,fetcher:async url=>{calls++;assert(url.includes('/catalog/tv/cnc_ClownIPTV_tv/'));return Response.json({metas:[meta('UK| TNT SPORTS 1 HD')]});}};
- try{const get=createCncCatalog(options);await Promise.all([get(),get()]);assert.equal(calls,10);await get();assert.equal(calls,10);await createCncCatalog(options)();assert.equal(calls,10);await get({refresh:true});assert.equal(calls,20);}finally{await rm(directory,{recursive:true,force:true});}
+ try{const get=createCncCatalog(options);await Promise.all([get(),get()]);assert.equal(calls,10);await get();assert.equal(calls,10);await createCncCatalog(options)();assert.equal(calls,10);await get({refresh:true});assert.equal(calls,10);}finally{await rm(directory,{recursive:true,force:true});}
 });
 
 test('CNC PPV event labels preserve the show title for direct event matching',async()=>{
@@ -32,3 +32,18 @@ test('CNC PPV event labels preserve the show title for direct event matching',as
 });
 
 test('Arena Premium number order matches while preserving Serbian region',()=>{const entries=cncChannels([meta('EXYU| ARENA 2 PREMIUM FHD SR'),meta('EXYU| ARENA 2 PREMIUM FHD BIH',2)]);assert.deepEqual(matchingCncChannels(['SR: ARENA PREMIUM 2 RAW'],entries).map(c=>c.name),['RS: ARENA 2 PREMIUM FHD']);});
+
+test('CNC searches persist hits and misses, coalesce callers, and limit hourly remote work',async()=>{
+ const directory=await mkdtemp(join(tmpdir(),'scorezone-cnc-budget-'));let calls=0,time=Date.now();
+ const options={manifestUrl:'https://cncverse.dpdns.org/u/'+('b'.repeat(32))+'/manifest.json',dataRoot:directory,now:()=>time,fetcher:async url=>{calls++;return Response.json({metas:url.includes('search=absent')||url.includes('search=missing')?[]:[meta('UK| TNT SPORTS 1 HD')]});}};
+ try{
+  const get=createCncCatalog(options);await get();const initial=calls;
+  await Promise.all(Array.from({length:20},()=>get.search('tnt')));assert.equal(calls,initial+1);
+  await get.search('absent');assert.equal(calls,initial+2);
+  const restored=createCncCatalog(options);await restored.search('tnt');await restored.search('absent');assert.equal(calls,initial+2);
+  for(let i=0;i<65;i++)await get.search('missing'+i);
+  assert.equal(calls,initial+60);
+  time+=31*60000;await get.search('absent');assert.equal(calls,initial+60);
+  time+=31*60000;await get.search('absent');assert.equal(calls,initial+61);
+ }finally{await rm(directory,{recursive:true,force:true});}
+});

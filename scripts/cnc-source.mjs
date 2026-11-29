@@ -41,16 +41,17 @@ export function matchingCncChannels(names,channels){
 export function createCncCatalog({manifestUrl,dataRoot,fetcher=fetch,now=Date.now}){
  const base=manifestUrl.replace(/\/manifest\.json$/,''),fingerprint=createHash('sha256').update(manifestUrl+'|sports-index-v3').digest('hex');
  const file=join(dataRoot,'cnc-channels.json');let snapshot,pending,loaded=false,retryAt=0,saving=Promise.resolve();
- const searches=new Map(),searchPending=new Map();
- const persist=()=>{saving=saving.catch(()=>{}).then(async()=>{await mkdir(dataRoot,{recursive:true});await writeFile(file+'.tmp',JSON.stringify({fingerprint,...snapshot}));await rename(file+'.tmp',file);});return saving;};
+ const searches=new Map(),searchPending=new Map();let searchQueue=Promise.resolve();
+ const searchBudget=[];
+ const persist=()=>{saving=saving.catch(()=>{}).then(async()=>{await mkdir(dataRoot,{recursive:true});await writeFile(file+'.tmp',JSON.stringify({fingerprint,...snapshot,searches:[...searches]}));await rename(file+'.tmp',file);});return saving;};
  async function catalog({refresh=false}={}){
-  if(!loaded){loaded=true;try{const saved=JSON.parse(await readFile(file,'utf8'));if(saved.fingerprint===fingerprint&&Array.isArray(saved.channels))snapshot={savedAt:saved.savedAt,channels:saved.channels.filter(c=>cncMediaUrl(c.url)&&!excludedCodec(c)).map(c=>({...c,name:canonicalCncName(c.name)}))};}catch{}}
-  if(snapshot&&!refresh&&(now()-snapshot.savedAt<86400000||now()<retryAt))return snapshot.channels;
+  if(!loaded){loaded=true;try{const saved=JSON.parse(await readFile(file,'utf8'));if(saved.fingerprint===fingerprint&&Array.isArray(saved.channels))snapshot={savedAt:saved.savedAt,channels:saved.channels.filter(c=>cncMediaUrl(c.url)&&!excludedCodec(c)).map(c=>({...c,name:canonicalCncName(c.name)}))};for(const [key,entry] of saved.searches||[])if(entry.expires>now())searches.set(key,entry);}catch{}}
+  if(snapshot&&((!refresh&&now()-snapshot.savedAt<86400000)||now()-snapshot.savedAt<30*60000||now()<retryAt))return snapshot.channels;
   if(!pending)pending=(async()=>{
    const queries=['','sport','espn','ppv','event','tsn','dazn','nbc','cbs','fox'];
    const metas=[];
-   for(let offset=0;offset<queries.length;offset+=3){
-    const pages=await Promise.all(queries.slice(offset,offset+3).map(async query=>{
+   for(let offset=0;offset<queries.length;offset+=1){
+    const pages=await Promise.all(queries.slice(offset,offset+1).map(async query=>{
      const collected=[],seen=new Set();
      for(let skip=0;skip<10000;skip+=100){
       const path=query?'search='+encodeURIComponent(query)+'&skip='+skip:'skip=0';
@@ -67,23 +68,33 @@ export function createCncCatalog({manifestUrl,dataRoot,fetcher=fetch,now=Date.no
    snapshot={savedAt:now(),channels};retryAt=0;
    await persist();
    return channels;
-  })().catch(error=>{retryAt=now()+30000;throw error;}).finally(()=>pending=null);
+  })().catch(error=>{retryAt=now()+5*60000;throw error;}).finally(()=>pending=null);
   if(snapshot&&!refresh){void pending.catch(()=>{});return snapshot.channels;}
   return pending;
  }
  catalog.search=async query=>{
   query=String(query||'').trim().slice(0,100);if(query.length<3)return [];
-  const key=query.toLowerCase(),hit=searches.get(key);if(hit?.expires>now())return hit.channels;
+  await catalog();
+  const key=query.toLowerCase(),hit=searches.get(key);
+  if(hit?.expires>now())return snapshot.channels.filter(channel=>hit.ids.includes(channel.id));
   if(searchPending.has(key))return searchPending.get(key);
-  const job=(async()=>{
-   await catalog();
-   const r=await fetcher(base+'/catalog/tv/cnc_ClownIPTV_tv/search='+encodeURIComponent(query)+'.json',{signal:AbortSignal.timeout(20000),redirect:'error'});
-   if(!r.ok)throw Error('CNC channel search unavailable');const channels=cncChannels((await r.json()).metas);
-   if(channels.length){snapshot.channels=[...new Map([...snapshot.channels,...channels].map(channel=>[channel.id,channel])).values()];await persist();}
-   searches.set(key,{channels,expires:now()+10*60000});while(searches.size>1000)searches.delete(searches.keys().next().value);
-   return channels;
-  })().finally(()=>searchPending.delete(key));searchPending.set(key,job);return job;
+  const job=searchQueue.catch(()=>{}).then(async()=>{
+   while(searchBudget.length&&searchBudget[0]<now()-3600000)searchBudget.shift();
+   // Bound metadata searches across all games and admin searches on this server.
+   if(searchBudget.length>=60)return [];
+   searchBudget.push(now());
+   try{
+    const r=await fetcher(base+'/catalog/tv/cnc_ClownIPTV_tv/search='+encodeURIComponent(query)+'.json',{signal:AbortSignal.timeout(20000),redirect:'error'});
+    if(!r.ok)throw Error('CNC channel search unavailable');const channels=cncChannels((await r.json()).metas);
+    if(channels.length)snapshot.channels=[...new Map([...snapshot.channels,...channels].map(channel=>[channel.id,channel])).values()];
+    searches.set(key,{ids:channels.map(c=>c.id),expires:now()+(channels.length?86400000:30*60000)});
+    while(searches.size>1000)searches.delete(searches.keys().next().value);
+    await persist();return channels;
+   }catch(error){searches.set(key,{ids:[],expires:now()+5*60000});await persist();throw error;}
+  }).finally(()=>searchPending.delete(key));
+  searchQueue=job;searchPending.set(key,job);return job;
  };
+
  return catalog;
 }
 

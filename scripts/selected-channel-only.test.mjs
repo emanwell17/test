@@ -7,7 +7,7 @@ import {join} from 'node:path';
 test('listing channels opens no streams and selecting one never warms other channels',async()=>{
  const directory=await mkdtemp(join(tmpdir(),'scorezone-selected-only-'));
  process.env.SCOREZONE_DATA_DIR=directory;
- process.env.SCOREZONE_MANAGED_BACKEND='true';
+ process.env.SCOREZONE_MANAGED_BACKEND='true';process.env.SCOREZONE_VIDEO_MODE='edge';
  process.env.SESSION_API_KEY='isolated-test-key';
  delete process.env.PLAYBACK_RELAY_ORIGIN;
  const {fixtureKey,channelKey}=await import('./daily-channel-core.mjs');
