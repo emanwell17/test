@@ -69,6 +69,9 @@ test('admin controls persist, protect playlist access, and enforce removal and l
   assert.equal((await listDailyChannels(fixture)).channels[0].locked,false);
   await save({...fixture,action:'stream',channelId:manual.id,enabled:true,locked:true});
   assert((await listDailyChannels(fixture)).channels.some(entry=>entry.id===manual.id&&entry.locked));
+  const {configuredChannels}=await import('./daily-channels.mjs');
+  const restored=await configuredChannels(fixture,[],{playlist:async()=>{throw Error('Playlist must not be needed for saved channels');}});
+  assert.equal(restored.length,2);assert(restored.some(entry=>entry.id===manual.id&&entry.url===manual.url&&entry.locked));
   await assert.rejects(playDailyChannel(list.key,manual.id),error=>error.status===403);
   await save({...fixture,action:'order',kind:'streams',order:[manual.id,channel.id]});
   assert.deepEqual((await listDailyChannels(fixture)).channels.map(entry=>entry.id),[manual.id,channel.id]);

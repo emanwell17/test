@@ -83,6 +83,7 @@ export async function adminApi(request,{playlist,listChannels,eventChannels,cata
   // Validate against the cached playlist before taking the settings write lock.
   if(body.action==='stream'&&body.enabled){
    sourceChannel=(await playlist()).find(entry=>entry.id===body.channelId);
+   if(!sourceChannel){const saved=await adminSettings();sourceChannel=saved.streams[fixtureIdentity(fixtureFrom(body))]?.[body.channelId]?.channel;}
    if(!sourceChannel)throw Error('Channel is absent from the current playlist');
   }
   const settings=await updateAdminSettings(async state=>{
@@ -111,7 +112,7 @@ export async function adminApi(request,{playlist,listChannels,eventChannels,cata
    }else if(body.action==='stream'){
     fixture=fixtureFrom(body);const id=clean(body.channelId);
     if(!/^[a-f0-9]{24}$/.test(id)||typeof body.enabled!=='boolean'||(body.locked!=null&&typeof body.locked!=='boolean'))throw Error('Invalid channel');
-    const key=fixtureIdentity(fixture);state.streams[key]||={};state.streams[key][id]={id,enabled:body.enabled,...(typeof body.locked==='boolean'?{locked:body.locked}:{})};
+    const key=fixtureIdentity(fixture);state.streams[key]||={};state.streams[key][id]={...state.streams[key][id],id,enabled:body.enabled,...(sourceChannel?{channel:{id:sourceChannel.id,name:sourceChannel.name,url:sourceChannel.url,provider:sourceChannel.provider||'Other'}}:{}),...(typeof body.locked==='boolean'?{locked:body.locked}:{})};
    }else throw Error('Unknown action');
   });
   if(fixture&&body.action==='match'&&body.enabled)void listChannels(fixture).catch(()=>{});

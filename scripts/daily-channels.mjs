@@ -203,13 +203,21 @@ export async function adminEventChannels(fixture){
  const all=await cncCatalog();
  return {broadcasters:names.map(name=>({name,channels:matchingCncChannels([name],all).map(channel=>{const {url,...safe}=streamTier(channel);return safe;})}))};
 }
-async function configuredChannels(fixture,channels){
+export async function configuredChannels(fixture,channels,{playlist=adminPlaylist}={}){
  const settings=await adminSettings();
  if(fixtureDisabled(fixture,settings))return [];
  const rules=settings.streams[fixtureIdentity(fixture)]||{};
  const entries=new Map(channels.map(channel=>[channel.id,channel]));
  const additions=Object.entries(rules).filter(([id,rule])=>rule.enabled&&!entries.has(id));
- if(additions.length){const playlist=new Map((await adminPlaylist()).map(entry=>[entry.id,entry]));for(const [id] of additions){const entry=playlist.get(id);if(entry)entries.set(id,entry);}}
+ if(additions.length){
+  const missing=[];
+  for(const [id,rule]of additions){
+   const saved=rule.channel;
+   if(saved?.id===id&&saved.name&&saved.url&&(!await configuredCncManifest()||cncMediaUrl(saved.url)))entries.set(id,saved);
+   else missing.push(id);
+  }
+  if(missing.length){const index=new Map((await playlist()).map(entry=>[entry.id,entry]));for(const id of missing){const entry=index.get(id);if(entry)entries.set(id,entry);}}
+ }
  const result=[...entries.values()].filter(channel=>rules[channel.id]?.enabled!==false&&!excludedCodec(channel)).map(channel=>streamTier({...channel,...(typeof rules[channel.id]?.locked==='boolean'?{adminLocked:rules[channel.id].locked}:{})}));
  return orderChannels(result,settings.streamOrder?.[fixtureIdentity(fixture)]||[]);
 }
