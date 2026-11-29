@@ -21,13 +21,14 @@ export function createFeedManager({start,now=Date.now,idleMs=60000,maxFeeds=8}){
   sweep(){for(const [id,feed]of feeds)if(now()-feed.lastSeen>idleMs){feed.stopped=true;feed.control?.stop();feeds.delete(id);}},
   stop(){for(const feed of feeds.values())feed.control?.stop();feeds.clear();},
   count(){return feeds.size;},
-  has(id){return feeds.has(id);},
+  has(id){return Boolean(feeds.get(id)&&!feeds.get(id).stopped);},
  };
 }
 export async function startRestreamServer(){
  const secret=process.env.RELAY_SECRET,apiKey=process.env.SESSION_API_KEY;
  if(!secret||!apiKey)throw Error('Restream credentials missing');
  const root=managed?join(tmpdir(),'scorezone-restream'):join(dataRoot,'restream');await mkdir(root,{recursive:true});
+ const cooldowns=new Map();let providerCooldownUntil=0;
  const configs=new Map();let lastFeedFailure=null,lastProcessFailure=null,lastInputFailure=null;
  const failure=(reason,extra={})=>{lastFeedFailure={reason,at:new Date().toISOString(),...extra};};
  try{
@@ -69,7 +70,7 @@ export async function startRestreamServer(){
   if(req.method==='OPTIONS')return send(res,204,'',cors);
   const u=new URL(req.url,'http://restream.local');
   try{
-   if(u.pathname==='/healthz')return send(res,200,JSON.stringify({ok:true,activeFeeds:manager.count(),feedCapacity:maxFeeds,lastFeedFailure,lastProcessFailure,lastInputFailure}),{...cors,'Content-Type':'application/json'});
+   if(u.pathname==='/healthz')return send(res,200,JSON.stringify({ok:true,activeFeeds:manager.count(),feedCapacity:maxFeeds,lastFeedFailure,lastProcessFailure,lastInputFailure,providerCooldownSeconds:Math.max(0,Math.ceil((providerCooldownUntil-Date.now())/1000))}),{...cors,'Content-Type':'application/json'});
    if(u.pathname==='/api/sessions'&&req.method==='POST'){
     if(!equal(String(req.headers.authorization||'').replace(/^Bearer\s+/i,''),apiKey))return send(res,401,'Unauthorized',cors);
     let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>8192)throw Error('Request too large');}
@@ -90,6 +91,7 @@ export async function startRestreamServer(){
    if(input){
     if(origin||!['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress))return send(res,403,'Internal input only');
     const config=configs.get(input[1]);if(!config)return send(res,404,'Unavailable');
+    if((cooldowns.get(input[1])||0)>Date.now())return send(res,503,'Provider cooling down',{'Retry-After':'60'});
     // Refresh internal authorization without opening a second video feed.
     if(config.sourceUrl&&!(config.relayExpiresAt>Date.now()+30000)){
      const response=await fetch(`${relayInternalOrigin}/api/sessions`,{method:'POST',headers:{Authorization:`Bearer ${apiKey}`,'Content-Type':'application/json'},body:JSON.stringify({url:config.sourceUrl,validate:false}),signal:AbortSignal.timeout(10000)});
@@ -100,6 +102,7 @@ export async function startRestreamServer(){
     const upstream=await fetch(config.relayUrl,{signal:AbortSignal.timeout(65000)});if(!upstream.ok){
      const detail=await upstream.text();
      const reason=/Relay is busy/i.test(detail)?'relay-busy':/ENOTFOUND|EAI_AGAIN|getaddrinfo/i.test(detail)?'dns':/certificate|CERT_|SSL|TLS/i.test(detail)?'tls':/blocked/i.test(detail)?'blocked-target':/timed out|timeout/i.test(detail)?'timeout':/Upstream returned HTTP (\d+)/i.test(detail)?detail.match(/Upstream returned HTTP (\d+)/i)[0]:'relay-input-error';
+     if(upstream.status===429){providerCooldownUntil=Date.now()+60000;cooldowns.set(input[1],providerCooldownUntil);}
      lastInputFailure={status:upstream.status,reason,at:new Date().toISOString()};throw Error('Input unavailable');
     }
     const body=await upstream.text();if(!body.startsWith('#EXTM3U'))throw Error('Invalid input playlist');
@@ -111,6 +114,8 @@ export async function startRestreamServer(){
    const access=media&&verify(media[1]);if(!access)return send(res,401,'Playback expired',cors);
    if(!['GET','HEAD'].includes(req.method))return send(res,405,'Method not allowed',cors);
    const config=configs.get(access.id);if(!config)return send(res,404,'Select channel again',cors);
+   const waitUntil=Math.max(cooldowns.get(access.id)||0,!manager.has(access.id)?providerCooldownUntil:0);
+   if(waitUntil>Date.now())return send(res,503,'Provider cooling down',{...cors,'Retry-After':String(Math.ceil((waitUntil-Date.now())/1000))});
    const feed=await manager.get(access.id,config);
    let bytes;
    for(let attempt=0;attempt<(media[2]==='index.m3u8'?80:1);attempt++){
