@@ -28,7 +28,7 @@ export async function startRestreamServer(){
  const secret=process.env.RELAY_SECRET,apiKey=process.env.SESSION_API_KEY;
  if(!secret||!apiKey)throw Error('Restream credentials missing');
  const root=managed?join(tmpdir(),'scorezone-restream'):join(dataRoot,'restream');await mkdir(root,{recursive:true});
- const configs=new Map();let lastFeedFailure=null,lastProcessFailure=null;
+ const configs=new Map();let lastFeedFailure=null,lastProcessFailure=null,lastInputFailure=null;
  const failure=(reason,extra={})=>{lastFeedFailure={reason,at:new Date().toISOString(),...extra};};
  try{
   const stored=JSON.parse(await readFile(join(root,'inputs.json'),'utf8'));
@@ -69,7 +69,7 @@ export async function startRestreamServer(){
   if(req.method==='OPTIONS')return send(res,204,'',cors);
   const u=new URL(req.url,'http://restream.local');
   try{
-   if(u.pathname==='/healthz')return send(res,200,JSON.stringify({ok:true,activeFeeds:manager.count(),feedCapacity:maxFeeds,lastFeedFailure,lastProcessFailure}),{...cors,'Content-Type':'application/json'});
+   if(u.pathname==='/healthz')return send(res,200,JSON.stringify({ok:true,activeFeeds:manager.count(),feedCapacity:maxFeeds,lastFeedFailure,lastProcessFailure,lastInputFailure}),{...cors,'Content-Type':'application/json'});
    if(u.pathname==='/api/sessions'&&req.method==='POST'){
     if(!equal(String(req.headers.authorization||'').replace(/^Bearer\s+/i,''),apiKey))return send(res,401,'Unauthorized',cors);
     let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>8192)throw Error('Request too large');}
@@ -97,7 +97,11 @@ export async function startRestreamServer(){
      if(!/^\/hls\/[\w-]+\/index\.m3u8$/.test(ticket.path||'')||!(ticket.expiresAt>Date.now()))throw Error('Invalid input authorization');
      config.relayUrl=relayInternalOrigin+ticket.path;config.relayExpiresAt=ticket.expiresAt;
     }
-    const upstream=await fetch(config.relayUrl,{signal:AbortSignal.timeout(65000)});if(!upstream.ok)throw Error('Input unavailable');
+    const upstream=await fetch(config.relayUrl,{signal:AbortSignal.timeout(65000)});if(!upstream.ok){
+     const detail=await upstream.text();
+     const reason=/Relay is busy/i.test(detail)?'relay-busy':/ENOTFOUND|EAI_AGAIN|getaddrinfo/i.test(detail)?'dns':/certificate|CERT_|SSL|TLS/i.test(detail)?'tls':/blocked/i.test(detail)?'blocked-target':/timed out|timeout/i.test(detail)?'timeout':/Upstream returned HTTP (\d+)/i.test(detail)?detail.match(/Upstream returned HTTP (\d+)/i)[0]:'relay-input-error';
+     lastInputFailure={status:upstream.status,reason,at:new Date().toISOString()};throw Error('Input unavailable');
+    }
     const body=await upstream.text();if(!body.startsWith('#EXTM3U'))throw Error('Invalid input playlist');
     const absolute=value=>{const url=new URL(value,config.relayUrl);if(url.origin!==relayInternalOrigin||!/^\/hls\/[\w-]+\/(?:index\.m3u8|media\.ts)$/.test(url.pathname))throw Error('Invalid input asset');return url.href;};
     const rewritten=body.split(/\r?\n/).map(line=>!line?line:line.startsWith('#')?line.replace(/URI="([^"]+)"/g,(_,v)=>`URI="${absolute(v)}"`):absolute(line)).join('\n');

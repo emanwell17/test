@@ -98,3 +98,11 @@ test('active playlists prefetch recent segments without blocking and viewers sha
   assert.equal(calls.length,2,'both viewers use the existing prefetch');
   assert.ok(replies.every(reply=>reply.status===200&&reply.body.toString()==='complete-segment'));
 });
+
+test('shared ingest supports 24 simultaneous playlists without extra prefetch requests',async()=>{
+ let release,calls=0;const gate=new Promise(resolve=>{release=resolve;});
+ const handler=createRelay({secret,apiKey,prefetchSegments:false,fetcher:async()=>{calls++;await gate;return {body:Buffer.from('#EXTM3U\n#EXTINF:4,\nhttp://185.245.1.73/segment.ts\n'),type:'application/vnd.apple.mpegurl'};}});
+ const paths=await Promise.all(Array.from({length:24},async(_,i)=>{const response=await call(handler,'/api/sessions',{method:'POST',headers:{authorization:`Bearer ${apiKey}`},body:{url:`https://sxcce.dpdns.org/live/${i+1}.m3u8`,validate:false}});return JSON.parse(response.body).path;}));
+ const work=paths.map(path=>call(handler,path));release();const results=await Promise.all(work);
+ assert(results.every(response=>response.status===200));assert.equal(calls,24);
+});

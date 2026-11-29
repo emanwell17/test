@@ -75,7 +75,7 @@ export async function fetchMedia(value, redirects = 0) {
   });
 }
 
-export function createRelay({ secret, apiKey, allowedOrigins = [], ttlSeconds = 600, cacheBytes = 64 * 1024 * 1024, fetcher = fetchMedia, now = Date.now } = {}) {
+export function createRelay({ secret, apiKey, allowedOrigins = [], ttlSeconds = 600, cacheBytes = 64 * 1024 * 1024, maxConcurrent=64, prefetchSegments=true, fetcher = fetchMedia, now = Date.now } = {}) {
   if (String(secret || '').length < 32 || String(apiKey || '').length < 24 || String(secret).startsWith('replace-with') || String(apiKey).startsWith('replace-with')) throw new Error('Configure RELAY_SECRET (32+ characters) and SESSION_API_KEY (24+ characters)');
   const key = createHash('sha256').update(secret).digest(), cache = new Map(), pending = new Map(), tokens = new Map();
   const expectedKey = createHash('sha256').update(apiKey).digest();
@@ -106,7 +106,7 @@ export function createRelay({ secret, apiKey, allowedOrigins = [], ttlSeconds = 
     if (cached && cached.until > now()) { cache.delete(url); cache.set(url, cached); return cached; }
     if (cached) { used -= cached.body.length; cache.delete(url); }
     if (pending.has(url)) return pending.get(url);
-    if (active >= 12) throw fail('Relay is busy; retry shortly', 503);
+    if (active >= maxConcurrent) throw fail('Relay is busy; retry shortly', 503);
     active++;
     const job = (async () => {
       mediaTarget(url);
@@ -176,7 +176,7 @@ export function createRelay({ secret, apiKey, allowedOrigins = [], ttlSeconds = 
       let body = playlist ? Buffer.from(rewrite(upstream.body.toString('utf8'), session.url, session.expires)) : upstream.body;
       // Warm only segments from a playlist a viewer is actively requesting.
       // Pending downloads are shared with playback; never delay the playlist.
-      if (playlist && req.method === 'GET' && upstream.body.includes(Buffer.from('#EXTINF:'))) {
+      if (prefetchSegments && playlist && req.method === 'GET' && upstream.body.includes(Buffer.from('#EXTINF:'))) {
         const segments = upstream.body.toString('utf8').split(/\r?\n/).map(line=>line.trim()).filter(line=>line && !line.startsWith('#')).slice(-2);
         for (const segment of segments) {
           try { void get(mediaTarget(new URL(segment,session.url).href).href).catch(()=>{}); } catch {}
