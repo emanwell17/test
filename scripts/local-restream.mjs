@@ -28,7 +28,8 @@ export async function startRestreamServer(){
  const secret=process.env.RELAY_SECRET,apiKey=process.env.SESSION_API_KEY;
  if(!secret||!apiKey)throw Error('Restream credentials missing');
  const root=managed?join(tmpdir(),'scorezone-restream'):join(dataRoot,'restream');await mkdir(root,{recursive:true});
- const configs=new Map();
+ const configs=new Map();let lastFeedFailure=null;
+ const failure=(reason,extra={})=>{lastFeedFailure={reason,at:new Date().toISOString(),...extra};};
  try{
   const stored=JSON.parse(await readFile(join(root,'inputs.json'),'utf8'));
   for(const [id,config]of Object.entries(stored)){
@@ -53,7 +54,11 @@ export async function startRestreamServer(){
   const child=spawn(process.env.FFMPEG_PATH||'ffmpeg',args,{windowsHide:true,stdio:['ignore','ignore','pipe']});
   // Do not expose FFmpeg diagnostics: they can contain signed upstream URLs.
   let lastError='';child.stderr.on('data',chunk=>{lastError=(lastError+chunk).slice(-2048);void writeFile(join(dir,'status.log'),lastError.replace(/https?:\/\/\S+/g,'[url]').replace(/\/hls\/[\w-]+/g,'/hls/[redacted]')).catch(()=>{});});
-  child.on('error',()=>{feed.stopped=true;});child.on('exit',()=>{feed.stopped=true;});
+  child.on('error',error=>{feed.stopped=true;failure('ffmpeg-start',{code:error.code||'unknown'});});
+  child.on('exit',(code,signal)=>{
+   const expected=feed.stopped;feed.stopped=true;
+   if(!expected){const reason=/403|forbidden/i.test(lastError)?'upstream-forbidden':/404|not found/i.test(lastError)?'upstream-not-found':/timed? out|timeout/i.test(lastError)?'upstream-timeout':/invalid data|invalid input/i.test(lastError)?'invalid-input':/connection refused|connection reset|http error|server returned/i.test(lastError)?'upstream-connection':'ffmpeg-exit';failure(reason,{code,signal:signal||null});}
+  });
   feed.dir=dir;feed.child=child;
   return {stop:()=>{child.kill();}};
  }});
@@ -63,7 +68,7 @@ export async function startRestreamServer(){
   if(req.method==='OPTIONS')return send(res,204,'',cors);
   const u=new URL(req.url,'http://restream.local');
   try{
-   if(u.pathname==='/healthz')return send(res,200,JSON.stringify({ok:true,activeFeeds:manager.count()}),{...cors,'Content-Type':'application/json'});
+   if(u.pathname==='/healthz')return send(res,200,JSON.stringify({ok:true,activeFeeds:manager.count(),feedCapacity:8,lastFeedFailure}),{...cors,'Content-Type':'application/json'});
    if(u.pathname==='/api/sessions'&&req.method==='POST'){
     if(!equal(String(req.headers.authorization||'').replace(/^Bearer\s+/i,''),apiKey))return send(res,401,'Unauthorized',cors);
     let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>8192)throw Error('Request too large');}
@@ -115,7 +120,7 @@ export async function startRestreamServer(){
     if(range){const start=+range[1],end=Math.min(range[2]?+range[2]:bytes.length-1,bytes.length-1);if(start>end)return send(res,416,'',cors);headers['Content-Range']=`bytes ${start}-${end}/${bytes.length}`;headers['Content-Length']=end-start+1;return send(res,206,req.method==='HEAD'?'':bytes.subarray(start,end+1),headers);}
    }
    headers['Content-Length']=bytes.length;return send(res,200,req.method==='HEAD'?'':bytes,headers);
-  }catch{return send(res,502,'Restream temporarily unavailable',cors);}
+  }catch(error){failure(/capacity/.test(error.message)?'feed-capacity':/Input stopped/.test(error.message)?'input-stopped':/Input unavailable/.test(error.message)?'input-unavailable':'feed-request-failed');return send(res,502,'Restream temporarily unavailable',cors);}
  });
  const cleanup=setInterval(()=>manager.sweep(),10000);cleanup.unref();
  const diskCleanup=setInterval(async()=>{
