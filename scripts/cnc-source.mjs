@@ -5,6 +5,8 @@ import {channelIdentity} from '../src/daddy-matching.js';
 import {excludedCodec} from '../shared/stream-tier.js';
 
 export function cncMediaUrl(value){
+ try{const u=new URL(value);if(u.origin==='https://cncverse.dpdns.org'&&!u.username&&!u.password&&!u.search&&!u.hash&&/^\/u\/[a-f0-9]{32}\/stream\/tv\/cnc%3A[A-Za-z0-9%_=-]+\.json$/.test(u.pathname))return u.href;}catch{}
+ if(process.env.PLAYBACK_PROVIDER==='easyplay')return null;
  try{const u=new URL(value);return u.origin==='https://sxcce.dpdns.org'&&!u.username&&!u.password&&!u.search&&!u.hash&&/^\/live\/\d+\.m3u8$/.test(u.pathname)?u.href:null;}catch{return null;}
 }
 export function canonicalCncName(value){
@@ -38,8 +40,16 @@ export function matchingCncChannels(names,channels){
  }
  return [...selected.values()];
 }
-export function createCncCatalog({manifestUrl,dataRoot,fetcher=fetch,now=Date.now}){
- const base=manifestUrl.replace(/\/manifest\.json$/,''),fingerprint=createHash('sha256').update(manifestUrl+'|sports-index-v3').digest('hex');
+export function createCncCatalog({manifestUrl,dataRoot,fetcher=fetch,now=Date.now,provider=process.env.PLAYBACK_PROVIDER==='easyplay'?'EasyPlayLiveTV':'ClownIPTV'}){
+ const base=manifestUrl.replace(/\/manifest\.json$/,''),fingerprint=createHash('sha256').update(manifestUrl+'|sports-index-v3|'+provider).digest('hex');
+ const decodeChannels=metas=>provider==='ClownIPTV'?cncChannels(metas):(metas||[]).flatMap(meta=>{
+  try{const raw=Buffer.from(meta.id.slice(4),'base64').toString();if(!meta.id.startsWith('cnc:')||!raw.startsWith('EasyPlayLiveTV::'))return [];
+   const data=JSON.parse(raw.slice('EasyPlayLiveTV::'.length)),name=canonicalCncName(data.name||meta.name);
+   if(!name||excludedCodec({name})||/dstv/i.test(name)||!/^[\w-]+$/.test(String(data.streamId)))return [];
+   const url=base+'/stream/tv/'+encodeURIComponent(meta.id)+'.json';
+   return [{id:createHash('sha256').update(url).digest('hex').slice(0,24),name,url,provider:'EasyPlay TV'}];
+  }catch{return [];}
+ });
  const file=join(dataRoot,'cnc-channels.json');let snapshot,pending,loaded=false,retryAt=0,saving=Promise.resolve();
  const searches=new Map(),searchPending=new Map();let searchQueue=Promise.resolve();
  const searchBudget=[];
@@ -55,7 +65,7 @@ export function createCncCatalog({manifestUrl,dataRoot,fetcher=fetch,now=Date.no
      const collected=[],seen=new Set();
      for(let skip=0;skip<10000;skip+=100){
       const path=query?'search='+encodeURIComponent(query)+'&skip='+skip:'skip=0';
-      const r=await fetcher(base+'/catalog/tv/cnc_ClownIPTV_tv/'+path+'.json',{signal:AbortSignal.timeout(25000),redirect:'error'});
+      const r=await fetcher(base+'/catalog/tv/cnc_'+provider+'_tv/'+path+'.json',{signal:AbortSignal.timeout(25000),redirect:'error'});
       if(!r.ok)throw Error('CNC channel catalog unavailable');
       const data=await r.json();if(!Array.isArray(data.metas))throw Error('Invalid CNC channel catalog');
       const fresh=data.metas.filter(meta=>!seen.has(meta.id));for(const meta of fresh)seen.add(meta.id);collected.push(...fresh);
@@ -64,7 +74,7 @@ export function createCncCatalog({manifestUrl,dataRoot,fetcher=fetch,now=Date.no
      return collected;
     }));metas.push(...pages.flat());
    }
-   const channels=cncChannels(metas);if(!channels.length)throw Error('CNC returned no compatible channels');
+   const channels=[...new Map(decodeChannels(metas).map(channel=>[channel.id,channel])).values()];if(!channels.length)throw Error('CNC returned no compatible channels');
    snapshot={savedAt:now(),channels};retryAt=0;
    await persist();
    return channels;
@@ -84,8 +94,8 @@ export function createCncCatalog({manifestUrl,dataRoot,fetcher=fetch,now=Date.no
    if(searchBudget.length>=60)return [];
    searchBudget.push(now());
    try{
-    const r=await fetcher(base+'/catalog/tv/cnc_ClownIPTV_tv/search='+encodeURIComponent(query)+'.json',{signal:AbortSignal.timeout(20000),redirect:'error'});
-    if(!r.ok)throw Error('CNC channel search unavailable');const channels=cncChannels((await r.json()).metas);
+    const r=await fetcher(base+'/catalog/tv/cnc_'+provider+'_tv/search='+encodeURIComponent(query)+'.json',{signal:AbortSignal.timeout(20000),redirect:'error'});
+    if(!r.ok)throw Error('CNC channel search unavailable');const channels=decodeChannels((await r.json()).metas);
     if(channels.length)snapshot.channels=[...new Map([...snapshot.channels,...channels].map(channel=>[channel.id,channel])).values()];
     searches.set(key,{ids:channels.map(c=>c.id),expires:now()+(channels.length?86400000:30*60000)});
     while(searches.size>1000)searches.delete(searches.keys().next().value);

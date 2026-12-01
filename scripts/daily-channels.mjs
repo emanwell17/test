@@ -1,6 +1,7 @@
 import {createFlixnestResolver,flixTokenExpiry} from './flixnest-resolver.mjs';
 import {setImmediate as yieldToRequests} from 'node:timers/promises';
 import {createCncCatalog,cncMediaUrl,matchingCncChannels} from './cnc-source.mjs';
+import {createEasyplayResolver} from './easyplay-source.mjs';
 import {createFlixEventLookup} from './flix-event-channels.mjs';
 import {managed,dataRoot,publicOrigin,sessionApiKey,configuredPlaylistUrl,configuredCncManifest,relayInternalOrigin,restreamInternalOrigin,playbackRelay} from './runtime-config.mjs';
 import {pathToFileURL} from 'node:url';
@@ -35,9 +36,9 @@ async function load(){
     database.version=cacheVersion;
    }
   }catch{database={version:cacheVersion,day:'',matches:{},completedSports:[]};}
-  const provider=await configuredCncManifest()?'cnc':'flixnest';
+  const provider=await configuredCncManifest()?(process.env.PLAYBACK_PROVIDER==='easyplay'?'easyplay':'cnc'):'flixnest';
   if(database.sourceProvider!==provider){
-   for(const record of Object.values(database.matches)){record.channels=(record.channels||[]).filter(channel=>provider==='cnc'?cncMediaUrl(channel.url):flixChannelUrl(channel.url));record.preparedDay='';}
+   for(const record of Object.values(database.matches)){record.channels=(record.channels||[]).filter(channel=>provider!=='flixnest'?cncMediaUrl(channel.url):flixChannelUrl(channel.url));record.preparedDay='';}
    database.sourceProvider=provider;database.completedSports=[];
   }
   return database;
@@ -319,7 +320,9 @@ async function discoverCncChannels(fixture){
  return {key,channels:chosen.map(({url,...channel})=>channel),match:record.match,complete:true,waitingForEvent:!chosen.length&&fixture.start>Date.now()};
 }
 const resolveSelectedFlixnest=createFlixnestResolver({dataRoot});
+const resolveSelectedEasyplay=createEasyplayResolver();
 async function resolveSource(stableUrl){
+ if(process.env.PLAYBACK_PROVIDER==='easyplay')return resolveSelectedEasyplay(stableUrl);
  if(await configuredCncManifest()){if(cncMediaUrl(stableUrl))return stableUrl;throw Error('Channel source changed; refresh the match');}
  if(!flixChannelUrl(stableUrl))throw Error('Channel source changed; refresh the match');
  return resolveSelectedFlixnest(stableUrl);

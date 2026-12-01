@@ -23,10 +23,13 @@ export function mediaTarget(value, root = false) {
   if (root) {
     const old=url.protocol==='https:'&&host==='vps-65a08dc7.vps.ovh.ca'&&/^\/(?:svt|trtv|d4k|dino|cloud)\/hls\/\d+\.m3u8$/i.test(url.pathname);
     const cnc=url.protocol==='https:'&&host==='sxcce.dpdns.org'&&/^\/live\/\d+\.m3u8$/.test(url.pathname)&&!url.search;
-    if(!old&&!cnc)throw fail('Use a direct IPTV HLS link from the configured provider');
+    const easyplay=url.origin==='http://85.137.55.250'&&!url.search&&/^\/live\/[^/]+\/[^/]+\/\d+\.m3u8$/.test(url.pathname);
+    if(!old&&!cnc&&!easyplay)throw fail('Use a direct IPTV HLS link from the configured provider');
+  } else if(host==='stariptv.me'||/^[a-z0-9]{8}\.fhvpnw\.com$/.test(host)){
+    if((host==='stariptv.me'?url.protocol!=='https:':!['http:','https:'].includes(url.protocol))||url.search||!/^\/live\/[^/]+\/[^/]+\/\d+\.m3u8$/.test(url.pathname))throw fail('Media path blocked',502);
   } else if(host==='sxcce.dpdns.org'){
     if(url.protocol!=='https:'||!/^\/live\/\d+\.m3u8$/.test(url.pathname)||url.search)throw fail('Media path blocked',502);
-  } else if(/^\d+\.(?:t\d{2}m|c22s)\.cc$/.test(host)){
+  } else if(/^\d+\.(?:t\d{2}m|c22s|c29s|j18m)\.cc$/.test(host)){
     if(!['http:','https:'].includes(url.protocol)||!/^\/hlsr\/[^/]+\/[^/]+\/[^/]+\/(\d+)\/[^/]+\/\1_\d+\.ts$/.test(url.pathname)||url.search)throw fail('Media path blocked',502);
   } else if (isIP(host)) {
     // These addresses are accepted ONLY from a provider playlist, and are sealed
@@ -64,7 +67,8 @@ async function safeLookup(hostname,options,callback){
 const upstreamAgent=new Agent({connect:{lookup:safeLookup}});
 export async function fetchMedia(value,redirects=0){
  const url=mediaTarget(value);if(redirects>3)throw fail('Too many upstream redirects',502);
- const response=await upstreamFetch(url,{dispatcher:upstreamAgent,redirect:'manual',signal:AbortSignal.timeout(60000),headers:{Accept:'*/*','Accept-Encoding':'identity','User-Agent':'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'}});
+ const easyplay=url.hostname==='85.137.55.250'||url.hostname==='stariptv.me'||/^[a-z0-9]{8}\.fhvpnw\.com$/.test(url.hostname)||/^\d+\.(?:c29s|j18m)\.cc$/.test(url.hostname);
+ const response=await upstreamFetch(url,{dispatcher:upstreamAgent,redirect:'manual',signal:AbortSignal.timeout(60000),headers:{Accept:'*/*','Accept-Encoding':'identity','User-Agent':easyplay?'VLC/3.0.20 LibVLC/3.0.20':'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'}});
  if([301,302,303,307,308].includes(response.status)&&response.headers.get('location')){
   const next=mediaTarget(new URL(response.headers.get('location'),url).href);await response.body?.cancel();return fetchMedia(next.href,redirects+1);
  }
