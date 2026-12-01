@@ -1,0 +1,29 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {mkdtemp,rm} from 'node:fs/promises';import {join} from 'node:path';import {tmpdir} from 'node:os';
+import {penguManifest,penguReference,penguMediaUrl,penguExpiry,createPenguCatalog,createPenguResolver} from './pengu-source.mjs';
+import {mediaTarget} from '../deploy/pxxl-relay/relay.mjs';
+const base='https://pengu.uk/'+encodeURIComponent(JSON.stringify({auth_token:'test-not-a-real-token'}));
+const manifestUrl=base+'/manifest.json';const ref=base+'/stream/tv/pp-live%3Apengutv~a1_123.json';
+const source=expires=>'https://pengu.uk/hls/pengutv/abc/index.m3u8?psig='+Math.floor(expires/1000)+'.test';
+test('Pengu reference, configuration and media validation reject unrelated endpoints',()=>{
+ assert.equal(penguManifest(manifestUrl),manifestUrl);assert.equal(penguReference(ref),ref);
+ assert.equal(penguMediaUrl(source(Date.now()+3600000)),source(Date.now()+3600000));
+ assert.equal(mediaTarget(source(Date.now()+3600000),true).hostname,'pengu.uk');
+ assert.equal(mediaTarget('https://pengu.uk/hls/pengutv/resource/abc/123_456.ts?psig=test').hostname,'pengu.uk');
+ for(const value of ['https://evil.test/hls/pengutv/abc/index.m3u8?psig=x','https://pengu.uk/admin?psig=x','http://127.0.0.1/a']){assert.equal(penguMediaUrl(value),null);assert.equal(penguReference(value),null);assert.throws(()=>mediaTarget(value,true));}
+ assert.throws(()=>penguManifest('https://pengu.uk/no-token/manifest.json'));
+});
+test('Pengu daily channel imports stay metadata-only, deduplicate and survive restarts',async()=>{
+ const root=await mkdtemp(join(tmpdir(),'pengu-catalog-'));let calls=0;
+ try{const options={manifestUrl,dataRoot:root,fetcher:async url=>{calls++;assert(url.includes('/catalog/tv/pp-live-channels/'));return Response.json({metas:[{id:'pp-live:pengutv~a1_123',name:'📺 [UK] SKY SPORTS',description:'UK| SKY SPORTS HD\nNow playing'}]});}};
+ const catalog=createPenguCatalog(options);const channels=await catalog();assert.equal(channels.length,1);assert.equal(channels[0].provider,'PenguPlay');assert.equal(channels[0].name,'UK: SKY SPORTS');assert.equal(channels[0].url,ref);
+ const count=calls;assert.equal((await createPenguCatalog(options)()).length,1);assert.equal(calls,count);
+ await Promise.all([catalog.search('Sky Sport 8'),catalog.search('Sky Sport 8')]);assert.equal(calls,count+1);await catalog.search('Sky Sport 8');assert.equal(calls,count+1);
+ }finally{await rm(root,{recursive:true,force:true});}
+});
+test('Pengu selected playback coalesces metadata requests and refreshes before signed URL expiry',async()=>{
+ let time=1700000000000,calls=0;const resolve=createPenguResolver({now:()=>time,fetcher:async url=>{assert.equal(url,ref);calls++;return Response.json({streams:[{externalUrl:'https://pengu.uk/donate'},{url:source(time+120000)}]});}});
+ const values=await Promise.all(Array.from({length:50},()=>resolve(ref)));assert.equal(calls,1);assert(values.every(u=>u===values[0]));assert.equal(penguExpiry(values[0]),time+120000);
+ time+=30000;await resolve(ref);assert.equal(calls,1);time+=40000;await resolve(ref);assert.equal(calls,2);
+ const bad=createPenguResolver({fetcher:async()=>Response.json({streams:[{url:'http://127.0.0.1/a'}]})});await assert.rejects(bad(ref),/No compatible/);
+});

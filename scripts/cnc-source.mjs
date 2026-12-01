@@ -3,8 +3,10 @@ import {readFile,writeFile,mkdir,rename} from 'node:fs/promises';
 import {join} from 'node:path';
 import {channelIdentity} from '../src/daddy-matching.js';
 import {excludedCodec} from '../shared/stream-tier.js';
+import {penguReference} from './pengu-source.mjs';
 
 export function cncMediaUrl(value){
+ if(process.env.PLAYBACK_PROVIDER==='pengu')return penguReference(value);
  try{const u=new URL(value);if(u.origin==='https://cncverse.dpdns.org'&&!u.username&&!u.password&&!u.search&&!u.hash&&/^\/u\/[a-f0-9]{32}\/stream\/tv\/cnc%3A[A-Za-z0-9%_=-]+\.json$/.test(u.pathname))return u.href;}catch{}
  if(process.env.PLAYBACK_PROVIDER==='easyplay')return null;
  try{const u=new URL(value);return u.origin==='https://sxcce.dpdns.org'&&!u.username&&!u.password&&!u.search&&!u.hash&&/^\/live\/\d+\.m3u8$/.test(u.pathname)?u.href:null;}catch{return null;}

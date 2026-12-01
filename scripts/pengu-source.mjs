@@ -1,0 +1,41 @@
+import {createHash} from 'node:crypto';
+import {readFile,writeFile,mkdir,rename} from 'node:fs/promises';
+import {join} from 'node:path';
+import {excludedCodec} from '../shared/stream-tier.js';
+
+export function penguManifest(value){
+ const u=new URL(value);if(u.origin!=='https://pengu.uk'||u.username||u.password||u.search||u.hash||!/^\/[^/]+\/manifest\.json$/.test(u.pathname))throw Error('Invalid Pengu manifest');
+ const config=JSON.parse(decodeURIComponent(u.pathname.split('/')[1]));if(typeof config.auth_token!=='string'||!config.auth_token)throw Error('Missing Pengu access token');return u.href;
+}
+export function penguReference(value){try{const u=new URL(value);if(u.origin!=='https://pengu.uk'||u.username||u.password||u.search||u.hash||!/^\/[^/]+\/stream\/tv\/pp-live(?:%3A|:)[\w~%=-]+\.json$/.test(u.pathname))return null;penguManifest(u.origin+'/'+u.pathname.split('/')[1]+'/manifest.json');return u.href;}catch{return null;}}
+export function penguMediaUrl(value){try{const u=new URL(value);return u.origin==='https://pengu.uk'&&!u.username&&!u.password&&!u.hash&&[...u.searchParams.keys()].every(k=>k==='psig')&&u.searchParams.has('psig')&&/^\/hls\/pengutv\/(?:[\w-]+\/index\.m3u8|resource\/[\w-]+\/\d+_\d+\.ts)$/.test(u.pathname)?u.href:null;}catch{return null;}}
+export function penguExpiry(value){try{if(!penguMediaUrl(value))return null;const n=Number(new URL(value).searchParams.get('psig').split('.')[0]);return Number.isFinite(n)&&n>0?n*1000:null;}catch{return null;}}
+export function createPenguCatalog({manifestUrl,dataRoot,fetcher=(...args)=>fetch(...args),now=Date.now}){
+ const base=penguManifest(manifestUrl).replace(/\/manifest\.json$/,''),fingerprint=createHash('sha256').update(base).digest('hex');
+ const file=join(dataRoot,'pengu-channels.json');let channels=[],savedAt=0,loaded,pending,retryAt=0,saving=Promise.resolve();const searches=new Map(),searchPending=new Map();const budget=[];
+ const persist=()=>saving=saving.catch(()=>{}).then(async()=>{await mkdir(dataRoot,{recursive:true});const temp=file+'.'+process.pid+'.tmp';await writeFile(temp,JSON.stringify({fingerprint,savedAt,channels}),{mode:0o600});await rename(temp,file);});
+ async function load(){if(!loaded)loaded=(async()=>{try{const d=JSON.parse(await readFile(file,'utf8'));if(d.fingerprint===fingerprint){channels=(d.channels||[]).filter(c=>penguReference(c.url));savedAt=d.savedAt||0;}}catch{}})();await loaded;}
+ async function query(text,skip=0){const suffix='search='+encodeURIComponent(text)+'&skip='+skip+'&limit=100';const r=await fetcher(base+'/catalog/tv/pp-live-channels/'+suffix+'.json',{signal:AbortSignal.timeout(25000),redirect:'error'});if(!r.ok)throw Error('Pengu channel metadata HTTP '+r.status);return (await r.json()).metas||[];}
+ function merge(metas){const entries=new Map(channels.map(c=>[c.id,c]));for(const m of metas){if(!/^pp-live:pengutv~[\w-]+$/.test(m.id||''))continue;
+  let name=String(m.name||'').replace(/^📺\s*/,'').replace(/^\[([A-Z]{2})\]\s*/,'$1: ').trim();
+  // Keep the channel title (the description can be only a category).
+  name=name.replace(/^([A-Z]{2,3})\s*[┃|:]\s*/,(_,region)=>({ARG:'AR',USA:'US',GBR:'UK',CAN:'CA'}[region]||region)+': ');
+  if(!name||excludedCodec({name})||/dstv/i.test(name))continue;const url=base+'/stream/tv/'+encodeURIComponent(m.id)+'.json';const id=createHash('sha256').update(url).digest('hex').slice(0,24);entries.set(id,{id,name,url,provider:'PenguPlay'});
+ }channels=[...entries.values()];}
+ async function catalog({refresh=false}={}){await load();if(now()<retryAt){if(channels.length)return channels;throw Error('Pengu metadata cooling down');}if(channels.length&&(!refresh&&now()-savedAt<86400000||now()-savedAt<30*60000))return channels;
+  if(!pending)pending=(async()=>{for(const text of ['sport','sky','espn','bein','dazn','arena','canal','tsn','tnt','cricket']){for(let skip=0;skip<400;skip+=100){const metas=await query(text,skip);merge(metas);if(metas.length<100)break;}}savedAt=now();await persist();return channels;})().catch(error=>{retryAt=now()+5*60000;throw error;}).finally(()=>pending=null);
+  if(channels.length&&!refresh){void pending.catch(()=>{});return channels;}return pending;
+ }
+ catalog.search=async text=>{await load();text=String(text||'').trim().slice(0,100);if(text.length<3)return [];const key=text.toLowerCase();if((searches.get(key)||0)>now())return channels;if(searchPending.has(key))return searchPending.get(key);
+  while(budget.length&&budget[0]<now()-3600000)budget.shift();if(budget.length>=60)return channels;budget.push(now());
+  const job=(async()=>{const metas=await query(text);merge(metas);searches.set(key,now()+(metas.length?86400000:30*60000));await persist();return channels;})().catch(error=>{searches.set(key,now()+5*60000);throw error;}).finally(()=>searchPending.delete(key));searchPending.set(key,job);return job;
+ };return catalog;
+}
+export function createPenguResolver({fetcher=(...args)=>fetch(...args),now=Date.now}={}){
+ const saved=new Map(),pending=new Map();return async reference=>{
+  if(!penguReference(reference))throw Error('Invalid Pengu reference');const hit=saved.get(reference);if(hit?.expires>now())return hit.url;if(pending.has(reference))return pending.get(reference);
+  const job=(async()=>{const r=await fetcher(reference,{signal:AbortSignal.timeout(25000),redirect:'error'});if(!r.ok)throw Error('Pengu playback metadata HTTP '+r.status);const d=await r.json();const url=(d.streams||[]).map(s=>penguMediaUrl(s.url)).find(u=>u&&(penguExpiry(u)||0)>now()+60000);if(!url)throw Error('No compatible Pengu HLS URL');
+   saved.set(reference,{url,expires:Math.min(now()+10*60000,penguExpiry(url)-60000)});while(saved.size>1000)saved.delete(saved.keys().next().value);return url;
+  })().finally(()=>pending.delete(reference));pending.set(reference,job);return job;
+ };
+}

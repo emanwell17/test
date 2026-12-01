@@ -2,6 +2,7 @@ import {createFlixnestResolver,flixTokenExpiry} from './flixnest-resolver.mjs';
 import {setImmediate as yieldToRequests} from 'node:timers/promises';
 import {createCncCatalog,cncMediaUrl,matchingCncChannels} from './cnc-source.mjs';
 import {createEasyplayResolver} from './easyplay-source.mjs';
+import {createPenguCatalog,createPenguResolver,penguExpiry} from './pengu-source.mjs';
 import {createFlixEventLookup} from './flix-event-channels.mjs';
 import {managed,dataRoot,publicOrigin,sessionApiKey,configuredPlaylistUrl,configuredCncManifest,relayInternalOrigin,restreamInternalOrigin,playbackRelay} from './runtime-config.mjs';
 import {pathToFileURL} from 'node:url';
@@ -36,7 +37,7 @@ async function load(){
     database.version=cacheVersion;
    }
   }catch{database={version:cacheVersion,day:'',matches:{},completedSports:[]};}
-  const provider=await configuredCncManifest()?(process.env.PLAYBACK_PROVIDER==='easyplay'?'easyplay':'cnc'):'flixnest';
+  const provider=await configuredCncManifest()?(process.env.PLAYBACK_PROVIDER==='pengu'?'pengu':process.env.PLAYBACK_PROVIDER==='easyplay'?'easyplay':'cnc'):'flixnest';
   if(database.sourceProvider!==provider){
    for(const record of Object.values(database.matches)){record.channels=(record.channels||[]).filter(channel=>provider!=='flixnest'?cncMediaUrl(channel.url):flixChannelUrl(channel.url));record.preparedDay='';}
    database.sourceProvider=provider;database.completedSports=[];
@@ -50,7 +51,7 @@ function save(){saving=saving.catch(()=>{}).then(async()=>{await mkdir(root,{rec
 async function loadPlaylist({refresh=false,query=''}={}){
  const manifest=await configuredCncManifest();
  if(manifest){
-  if(cncManifest!==manifest){cncManifest=manifest;cncCatalog=createCncCatalog({manifestUrl:manifest,dataRoot});}
+  if(cncManifest!==manifest){cncManifest=manifest;cncCatalog=(process.env.PLAYBACK_PROVIDER==='pengu'?createPenguCatalog:createCncCatalog)({manifestUrl:manifest,dataRoot});}
   let entries=await cncCatalog({refresh});
   if(refresh&&query.length>=3&&!entries.some(channel=>channel.name.toLowerCase().includes(query.toLowerCase()))){await cncCatalog.search(query);entries=await cncCatalog();}
   dailyPlaylist={day:day(),index:playlistIndex(entries)};
@@ -321,7 +322,10 @@ async function discoverCncChannels(fixture){
 }
 const resolveSelectedFlixnest=createFlixnestResolver({dataRoot});
 const resolveSelectedEasyplay=createEasyplayResolver();
+const resolveSelectedPengu=createPenguResolver();
+const sourceExpiry=url=>penguExpiry(url)||flixTokenExpiry(url);
 async function resolveSource(stableUrl){
+ if(process.env.PLAYBACK_PROVIDER==='pengu')return resolveSelectedPengu(stableUrl);
  if(process.env.PLAYBACK_PROVIDER==='easyplay')return resolveSelectedEasyplay(stableUrl);
  if(await configuredCncManifest()){if(cncMediaUrl(stableUrl))return stableUrl;throw Error('Channel source changed; refresh the match');}
  if(!flixChannelUrl(stableUrl))throw Error('Channel source changed; refresh the match');
@@ -330,7 +334,7 @@ async function resolveSource(stableUrl){
 
 const relaySources=new Map();
 async function issueRelaySession(url,expiresAt){
- const sourceExpiry=flixTokenExpiry(url);if(sourceExpiry)expiresAt=Math.min(expiresAt||Infinity,sourceExpiry);
+ const expiry=sourceExpiry(url);if(expiry)expiresAt=Math.min(expiresAt||Infinity,expiry);
  const remote=playbackRelay();
  const key=remote?.apiKey||await sessionApiKey();
  const r=await fetch(`${remote?.origin||relayInternalOrigin}/api/sessions`,{method:'POST',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:JSON.stringify({url,validate:false,...(expiresAt?{expiresAt}:{})}),signal:AbortSignal.timeout(15000),redirect:'error'});
@@ -348,7 +352,7 @@ async function createSession(url,reference){
 
  await ensureLocalRelay();
  const key=await sessionApiKey();
- const r=await fetch(`${relayInternalOrigin}/api/sessions`,{method:'POST',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:JSON.stringify({url,validate:false,...(flixTokenExpiry(url)?{expiresAt:flixTokenExpiry(url)}:{})}),signal:AbortSignal.timeout(15000),redirect:'error'});
+ const r=await fetch(`${relayInternalOrigin}/api/sessions`,{method:'POST',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:JSON.stringify({url,validate:false,...(sourceExpiry(url)?{expiresAt:sourceExpiry(url)}:{})}),signal:AbortSignal.timeout(15000),redirect:'error'});
  if(!r.ok)throw Error('Relay unavailable');const s=await r.json();
  if(!/^\/hls\/[\w-]+\/index\.m3u8$/.test(s.path||'')||!(s.expiresAt>Date.now()))throw Error('Invalid relay session');
  await ensureLocalRestream();

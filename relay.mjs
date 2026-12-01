@@ -24,7 +24,10 @@ export function mediaTarget(value, root = false) {
     const old=url.protocol==='https:'&&host==='vps-65a08dc7.vps.ovh.ca'&&/^\/(?:svt|trtv|d4k|dino|cloud)\/hls\/\d+\.m3u8$/i.test(url.pathname);
     const cnc=url.protocol==='https:'&&host==='sxcce.dpdns.org'&&/^\/live\/\d+\.m3u8$/.test(url.pathname)&&!url.search;
     const easyplay=url.origin==='http://85.137.55.250'&&!url.search&&/^\/live\/[^/]+\/[^/]+\/\d+\.m3u8$/.test(url.pathname);
-    if(!old&&!cnc&&!easyplay)throw fail('Use a direct IPTV HLS link from the configured provider');
+    const pengu=url.origin==='https://pengu.uk'&&/^\/hls\/pengutv\/[\w-]+\/index\.m3u8$/.test(url.pathname)&&url.searchParams.has('psig')&&[...url.searchParams.keys()].every(k=>k==='psig');
+    if(!old&&!cnc&&!easyplay&&!pengu)throw fail('Use a direct IPTV HLS link from the configured provider');
+  } else if(host==='pengu.uk'){
+    if(url.protocol!=='https:'||!url.searchParams.has('psig')||![...url.searchParams.keys()].every(k=>k==='psig')||!/^\/hls\/pengutv\/(?:[\w-]+\/index\.m3u8|resource\/[\w-]+\/\d+_\d+\.ts)$/.test(url.pathname))throw fail('Media path blocked',502);
   } else if(host==='stariptv.me'||/^[a-z0-9]{8}\.fhvpnw\.com$/.test(host)){
     if((host==='stariptv.me'?url.protocol!=='https:':!['http:','https:'].includes(url.protocol))||url.search||!/^\/live\/[^/]+\/[^/]+\/\d+\.m3u8$/.test(url.pathname))throw fail('Media path blocked',502);
   } else if(host==='sxcce.dpdns.org'){
