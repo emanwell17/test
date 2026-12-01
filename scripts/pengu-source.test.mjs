@@ -29,3 +29,21 @@ test('Pengu selected playback coalesces metadata requests and refreshes before s
  time+=30000;await resolve(ref);assert.equal(calls,1);time+=40000;await resolve(ref);assert.equal(calls,2);
  const bad=createPenguResolver({fetcher:async()=>Response.json({streams:[{url:'http://127.0.0.1/a'}]})});await assert.rejects(bad(ref),/No compatible/);
 });
+
+test('stale dedicated-channel references repair to one exact named channel without probing media',async()=>{
+ const fresh=base+'/stream/tv/pp-live%3Apengutv~a2_999.json';const calls=[];
+ const resolve=createPenguResolver({fetcher:async url=>{calls.push(url);
+  if(url===ref)return Response.json({streams:[]});
+  if(url.includes('/catalog/'))return Response.json({metas:[{id:'pp-live:pengutv~a2_999',name:'📺 UK┃ L2 | ACCRINGTON STANLEY'}]});
+  assert.equal(url,fresh);return Response.json({streams:[{url:source(Date.now()+3600000)}]});
+ }});
+ assert(penguMediaUrl(await resolve(ref,{name:'L2: ACCRINGTON STANLEY'})));assert.equal(calls.length,3);
+ await resolve(ref,{name:'L2: ACCRINGTON STANLEY'});assert.equal(calls.length,3);
+});
+
+test('stale reference recovery rejects a different region and backs off failures',async()=>{
+ let calls=0;
+ const resolve=createPenguResolver({fetcher:async url=>{calls++;return url===ref?Response.json({streams:[]}):Response.json({metas:[{id:'pp-live:pengutv~a2_999',name:'📺 FR: SKY SPORTS'}]});}});
+ await assert.rejects(resolve(ref,{name:'UK: SKY SPORTS'}),/No compatible/);
+ assert.equal(calls,2);await assert.rejects(resolve(ref,{name:'UK: SKY SPORTS'}),/cooling down/);assert.equal(calls,2);
+});

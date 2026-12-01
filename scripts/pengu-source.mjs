@@ -2,6 +2,7 @@ import {createHash} from 'node:crypto';
 import {readFile,writeFile,mkdir,rename} from 'node:fs/promises';
 import {join} from 'node:path';
 import {excludedCodec} from '../shared/stream-tier.js';
+import {channelIdentity} from '../src/daddy-matching.js';
 
 export function penguManifest(value){
  const u=new URL(value);if(u.origin!=='https://pengu.uk'||u.username||u.password||u.search||u.hash||!/^\/[^/]+\/manifest\.json$/.test(u.pathname))throw Error('Invalid Pengu manifest');
@@ -32,11 +33,24 @@ export function createPenguCatalog({manifestUrl,dataRoot,fetcher=(...args)=>fetc
  };return catalog;
 }
 export function createPenguResolver({fetcher=(...args)=>fetch(...args),now=Date.now}={}){
- const saved=new Map(),pending=new Map();return async reference=>{
+ const saved=new Map(),pending=new Map(),retryAt=new Map();return async (reference,channel)=>{
   if(!penguReference(reference))throw Error('Invalid Pengu reference');const hit=saved.get(reference);if(hit?.expires>now())return hit.url;if(pending.has(reference))return pending.get(reference);
-  const job=(async()=>{const r=await fetcher(reference,{signal:AbortSignal.timeout(25000),redirect:'error'});if(!r.ok)throw Error('Pengu playback metadata HTTP '+r.status);const d=await r.json();const url=(d.streams||[]).map(s=>penguMediaUrl(s.url)).find(u=>u&&(penguExpiry(u)||0)>now()+60000);if(!url)throw Error('No compatible Pengu HLS URL');
+  if((retryAt.get(reference)||0)>now())throw Error('Pengu playback metadata cooling down');
+  const options={signal:AbortSignal.timeout(25000),redirect:'error'};
+  const readSource=async ref=>{const r=await fetcher(ref,options);if(!r.ok)throw Object.assign(Error('Pengu playback metadata HTTP '+r.status),{status:r.status});const d=await r.json();const url=(d.streams||[]).map(s=>penguMediaUrl(s.url)).find(u=>u&&(penguExpiry(u)||0)>now()+60000);if(!url)throw Error('No compatible Pengu HLS URL');return url;};
+  const job=(async()=>{let url;try{url=await readSource(reference);}catch(error){
+   if(!channel?.name||error.status===401||error.status===403)throw error;
+   const wanted=channelIdentity(channel.name),base=new URL(reference).origin+'/'+new URL(reference).pathname.split('/')[1];
+   const query=wanted.name.split(' ').slice(-2).join(' ');if(query.length<4)throw error;
+   const response=await fetcher(base+'/catalog/tv/pp-live-channels/search='+encodeURIComponent(query)+'&limit=100.json',options);if(!response.ok)throw error;
+   const data=await response.json();const matches=(data.metas||[]).filter(m=>{const name=String(m.name||'').replace(/^📺\s*/,'');const actual=channelIdentity(name);return /^pp-live:pengutv~[\w-]+$/.test(m.id||'')&&!excludedCodec({name})&&actual.name===wanted.name&&(!wanted.region||actual.region===wanted.region);});
+   // A regionless legacy reference is repaired only when the provider lists
+   // exactly one matching channel. Never silently choose a different feed.
+   const refs=[...new Set(matches.map(m=>base+'/stream/tv/'+encodeURIComponent(m.id)+'.json'))].filter(ref=>ref!==reference);
+   if(refs.length!==1)throw error;url=await readSource(refs[0]);
+  }
    saved.set(reference,{url,expires:Math.min(now()+10*60000,penguExpiry(url)-60000)});while(saved.size>1000)saved.delete(saved.keys().next().value);return url;
-  })().finally(()=>pending.delete(reference));pending.set(reference,job);return job;
+  })().catch(error=>{retryAt.set(reference,now()+30000);throw error;}).finally(()=>pending.delete(reference));pending.set(reference,job);return job;
  };
 }
 

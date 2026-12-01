@@ -332,8 +332,8 @@ const resolveSelectedFlixnest=createFlixnestResolver({dataRoot});
 const resolveSelectedEasyplay=createEasyplayResolver();
 const resolveSelectedPengu=createPenguResolver();
 const sourceExpiry=url=>penguExpiry(url)||flixTokenExpiry(url);
-async function resolveSource(stableUrl){
- if(process.env.PLAYBACK_PROVIDER==='pengu')return resolveSelectedPengu(stableUrl);
+async function resolveSource(stableUrl,reference){
+ if(process.env.PLAYBACK_PROVIDER==='pengu')return resolveSelectedPengu(stableUrl,reference);
  if(process.env.PLAYBACK_PROVIDER==='easyplay')return resolveSelectedEasyplay(stableUrl);
  if(await configuredCncManifest()){if(cncMediaUrl(stableUrl))return stableUrl;throw Error('Channel source changed; refresh the match');}
  if(!flixChannelUrl(stableUrl))throw Error('Channel source changed; refresh the match');

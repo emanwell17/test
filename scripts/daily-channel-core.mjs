@@ -115,7 +115,7 @@ export function createPlaybackResolver({ resolveSource, createSession, now=Date.
     const hit=cache.get(reference.id);
     if(hit?.expiresAt>now()+60000)return hit;
     if(pending.has(reference.id))return pending.get(reference.id);
-    const job=(async()=>{const source=await resolveSource(reference.url); const session=await createSession(source, reference); cache.set(reference.id,session); return session;})().finally(()=>pending.delete(reference.id));
+    const job=(async()=>{const source=await resolveSource(reference.url,reference); const session=await createSession(source, reference); cache.set(reference.id,session); return session;})().finally(()=>pending.delete(reference.id));
     pending.set(reference.id,job);return job;
   };
 }
