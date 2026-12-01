@@ -1,6 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {parsePlaylist,providerPlaylistUrls,playlistIndex,prepareFixture,createPlaybackResolver} from './daily-channel-core.mjs';
+
+test('upstream failure invalidates the shared selected session without changing channel identity',async()=>{
+ let calls=0;const reference={id:'same-channel',name:'UK: SKY SPORTS',url:'metadata'};
+ const resolve=createPlaybackResolver({resolveSource:async(url,channel)=>{assert.equal(url,reference.url);assert.equal(channel,reference);return 'source-'+(++calls);},createSession:async url=>({url,expiresAt:Date.now()+600000})});
+ assert.equal((await resolve(reference)).url,'source-1');assert.equal((await resolve(reference)).url,'source-1');
+ resolve.invalidate(reference.id);assert.equal((await resolve(reference)).url,'source-2');assert.equal(calls,2);
+});
 test('daily preparation stores stable channel addresses and keeps country and number distinct',()=>{
  const url='https://live.flixnest.app/u/fixture.strong/live/stream/strongvaulttv%3Achannel%3A1.m3u8';
  const refs=parsePlaylist(`#EXTM3U\n#EXTINF:-1,Strong8K · PL: CANAL+ SPORT 3 ᴿᴬᵂ\n${url}\n#EXTINF:-1,Wrong\nhttps://example.com/a.m3u8`);

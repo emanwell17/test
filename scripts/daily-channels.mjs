@@ -351,7 +351,9 @@ async function issueRelaySession(url,expiresAt){
  return ticket;
 }
 const sharedVideo=()=>!managed||process.env.SCOREZONE_VIDEO_MODE!=='edge';
+const selectedReferences=new Map();
 async function createSession(url,reference){
+ if(process.env.PLAYBACK_PROVIDER==='pengu'){selectedReferences.set(reference.id,reference.url);while(selectedReferences.size>1000)selectedReferences.delete(selectedReferences.keys().next().value);}
  if(managed&&!sharedVideo()){
   const ticket=await issueRelaySession(url);
   relaySources.set(reference.id,url);
@@ -370,6 +372,11 @@ async function createSession(url,reference){
  return {url:`${publicOrigin}${restream.path}`,expiresAt:restream.expiresAt};
 }
 const resolvePlayback=createPlaybackResolver({resolveSource,createSession});
+export function invalidateDailyPlayback(channelId,sourceUrl){
+ if(process.env.PLAYBACK_PROVIDER!=='pengu')return;
+ const reference=selectedReferences.get(channelId);if(reference)resolveSelectedPengu.invalidate(reference,sourceUrl);
+ resolvePlayback.invalidate(channelId);
+}
 export async function playDailyChannel(matchKey,channelId,access=null){
  await load();const record=database.matches[matchKey];
  const reference=record&&(await configuredChannels(record.fixture,record.channels||[])).find(c=>c.id===channelId);

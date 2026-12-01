@@ -1,8 +1,9 @@
 import {createHash} from 'node:crypto';
 import {readFile,writeFile,mkdir,rename} from 'node:fs/promises';
 import {join} from 'node:path';
-import {excludedCodec} from '../shared/stream-tier.js';
+import {excludedCodec,isFourK} from '../shared/stream-tier.js';
 import {channelIdentity} from '../src/daddy-matching.js';
+import {createPenguPicker,probePenguMedia} from './pengu-probe.mjs';
 
 export function penguManifest(value){
  const u=new URL(value);if(u.origin!=='https://pengu.uk'||u.username||u.password||u.search||u.hash||!/^\/[^/]+\/manifest\.json$/.test(u.pathname))throw Error('Invalid Pengu manifest');
@@ -32,14 +33,16 @@ export function createPenguCatalog({manifestUrl,dataRoot,fetcher=(...args)=>fetc
   const job=(async()=>{const metas=await query(text);merge(metas);searches.set(key,now()+(metas.length?86400000:30*60000));await persist();return channels;})().catch(error=>{searches.set(key,now()+5*60000);throw error;}).finally(()=>searchPending.delete(key));searchPending.set(key,job);return job;
  };return catalog;
 }
-export function createPenguResolver({fetcher=(...args)=>fetch(...args),now=Date.now}={}){
- const saved=new Map(),pending=new Map(),retryAt=new Map();return async (reference,channel)=>{
-  if(!penguReference(reference))throw Error('Invalid Pengu reference');const hit=saved.get(reference);if(hit?.expires>now())return hit.url;if(pending.has(reference))return pending.get(reference);
-  if((retryAt.get(reference)||0)>now())throw Error('Pengu playback metadata cooling down');
+export function createPenguResolver({fetcher=(...args)=>fetch(...args),now=Date.now,probe}={}){
+ const saved=new Map(),pending=new Map(),retryAt=new Map();const picker=createPenguPicker({now,probe:probe||((url,{signal})=>probePenguMedia(url,{signal,fetcher}))});
+ const resolve=async (reference,channel)=>{
+  const permit4k=Boolean(channel?.locked||isFourK(channel||{})),key=reference+'|'+permit4k;
+  if(!penguReference(reference))throw Error('Invalid Pengu reference');const hit=saved.get(key);if(hit?.expires>now())return hit.url;if(pending.has(key))return pending.get(key);
+  if((retryAt.get(key)||0)>now())throw Error('Pengu playback metadata cooling down');
   const options={signal:AbortSignal.timeout(25000),redirect:'error'};
-  const readSource=async ref=>{const r=await fetcher(ref,options);if(!r.ok)throw Object.assign(Error('Pengu playback metadata HTTP '+r.status),{status:r.status});const d=await r.json();const url=(d.streams||[]).map(s=>penguMediaUrl(s.url)).find(u=>u&&(penguExpiry(u)||0)>now()+60000);if(!url)throw Error('No compatible Pengu HLS URL');return url;};
+  const readSource=async ref=>{const r=await fetcher(ref,options);if(!r.ok)throw Object.assign(Error('Pengu playback metadata HTTP '+r.status),{status:r.status,repairReference:true});const d=await r.json();const streams=(d.streams||[]).filter(s=>penguMediaUrl(s.url)&&(penguExpiry(s.url)||0)>now()+60000);if(!streams.length)throw Object.assign(Error('No compatible Pengu HLS URL'),{repairReference:true});return picker(streams,{reference,channel});};
   const job=(async()=>{let url;try{url=await readSource(reference);}catch(error){
-   if(!channel?.name||error.status===401||error.status===403)throw error;
+   if(!error.repairReference||!channel?.name||error.status===401||error.status===403)throw error;
    const wanted=channelIdentity(channel.name),base=new URL(reference).origin+'/'+new URL(reference).pathname.split('/')[1];
    const query=wanted.name.split(' ').slice(-2).join(' ');if(query.length<4)throw error;
    const response=await fetcher(base+'/catalog/tv/pp-live-channels/search='+encodeURIComponent(query)+'&limit=100.json',options);if(!response.ok)throw error;
@@ -49,8 +52,10 @@ export function createPenguResolver({fetcher=(...args)=>fetch(...args),now=Date.
    const refs=[...new Set(matches.map(m=>base+'/stream/tv/'+encodeURIComponent(m.id)+'.json'))].filter(ref=>ref!==reference);
    if(refs.length!==1)throw error;url=await readSource(refs[0]);
   }
-   saved.set(reference,{url,expires:Math.min(now()+10*60000,penguExpiry(url)-60000)});while(saved.size>1000)saved.delete(saved.keys().next().value);return url;
-  })().catch(error=>{retryAt.set(reference,now()+30000);throw error;}).finally(()=>pending.delete(reference));pending.set(reference,job);return job;
+   saved.set(key,{url,expires:Math.min(now()+10*60000,penguExpiry(url)-60000)});while(saved.size>1000)saved.delete(saved.keys().next().value);return url;
+  })().catch(error=>{let seconds=Number(error.retryAfter);if(!Number.isFinite(seconds))seconds=(Date.parse(error.retryAfter)-now())/1000;retryAt.set(key,now()+(error.status===429?Math.max(60,Number.isFinite(seconds)?seconds:60):30)*1000);throw error;}).finally(()=>pending.delete(key));pending.set(key,job);return job;
  };
+ resolve.invalidate=(reference,url)=>{picker.invalidate(url);for(const key of saved.keys())if(key.startsWith(reference+'|'))saved.delete(key);};
+ return resolve;
 }
 

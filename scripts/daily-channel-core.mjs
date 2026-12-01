@@ -111,13 +111,15 @@ export function prepareFixture(fixture, events, index) {
 // Cache and coalesce sessions by stable channel identity, independently of games.
 export function createPlaybackResolver({ resolveSource, createSession, now=Date.now }) {
   const cache=new Map(), pending=new Map();
-  return async reference => {
+  const resolve=async reference => {
     const hit=cache.get(reference.id);
     if(hit?.expiresAt>now()+60000)return hit;
     if(pending.has(reference.id))return pending.get(reference.id);
     const job=(async()=>{const source=await resolveSource(reference.url,reference); const session=await createSession(source, reference); cache.set(reference.id,session); return session;})().finally(()=>pending.delete(reference.id));
     pending.set(reference.id,job);return job;
   };
+  resolve.invalidate=id=>cache.delete(id);
+  return resolve;
 }
 
 

@@ -24,7 +24,7 @@ test('Pengu daily channel imports stay metadata-only, deduplicate and survive re
  }finally{await rm(root,{recursive:true,force:true});}
 });
 test('Pengu selected playback coalesces metadata requests and refreshes before signed URL expiry',async()=>{
- let time=1700000000000,calls=0;const resolve=createPenguResolver({now:()=>time,fetcher:async url=>{assert.equal(url,ref);calls++;return Response.json({streams:[{externalUrl:'https://pengu.uk/donate'},{url:source(time+120000)}]});}});
+ let time=1700000000000,calls=0;const resolve=createPenguResolver({probe:async()=>true,now:()=>time,fetcher:async url=>{assert.equal(url,ref);calls++;return Response.json({streams:[{externalUrl:'https://pengu.uk/donate'},{url:source(time+120000)}]});}});
  const values=await Promise.all(Array.from({length:50},()=>resolve(ref)));assert.equal(calls,1);assert(values.every(u=>u===values[0]));assert.equal(penguExpiry(values[0]),time+120000);
  time+=30000;await resolve(ref);assert.equal(calls,1);time+=40000;await resolve(ref);assert.equal(calls,2);
  const bad=createPenguResolver({fetcher:async()=>Response.json({streams:[{url:'http://127.0.0.1/a'}]})});await assert.rejects(bad(ref),/No compatible/);
@@ -32,7 +32,7 @@ test('Pengu selected playback coalesces metadata requests and refreshes before s
 
 test('stale dedicated-channel references repair to one exact named channel without probing media',async()=>{
  const fresh=base+'/stream/tv/pp-live%3Apengutv~a2_999.json';const calls=[];
- const resolve=createPenguResolver({fetcher:async url=>{calls.push(url);
+ const resolve=createPenguResolver({probe:async()=>true,fetcher:async url=>{calls.push(url);
   if(url===ref)return Response.json({streams:[]});
   if(url.includes('/catalog/'))return Response.json({metas:[{id:'pp-live:pengutv~a2_999',name:'📺 UK┃ L2 | ACCRINGTON STANLEY'}]});
   assert.equal(url,fresh);return Response.json({streams:[{url:source(Date.now()+3600000)}]});
