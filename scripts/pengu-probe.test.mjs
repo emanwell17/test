@@ -1,7 +1,15 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {createPenguPicker,probePenguMedia} from './pengu-probe.mjs';
+import {createPenguPicker,probePenguMedia,transportVideoCodec} from './pengu-probe.mjs';
 const url=id=>'https://pengu.uk/hls/pengutv/'+id+'/index.m3u8?psig=2000000000.test';
 const streams=ids=>ids.map(id=>({name:'1080p',url:url(id)}));
+test('transport metadata identifies HEVC even when a provider omits the codec label',async()=>{
+ const segment=new Uint8Array(564);for(let i=0;i<564;i+=188){segment[i]=71;segment[i+3]=0x10;}
+ segment[1]=0x40;segment[2]=0;segment[4]=0;segment.set([0,0xb0,13,0,1,0xc1,0,0,0,1,0xe1,0],5);
+ segment[189]=0x41;segment[190]=0;segment[192]=0;segment.set([2,0xb0,18,0,1,0xc1,0,0,0xe1,1,0xf0,0,0x24,0xe1,1,0xf0,0],193);
+ assert.equal(transportVideoCodec(segment),'hevc');
+ let requests=0;await assert.rejects(probePenguMedia(url('a'),{fetcher:async()=>++requests===1?new Response('#EXTM3U\nhttps://pengu.uk/hls/pengutv/resource/a/1_2.ts?psig=test'):new Response(segment)}),/HEVC/);
+ segment[205]=0x1b;assert.equal(transportVideoCodec(segment),'h264');
+});
 test('selected variant checks overlap, skip recent failures and reuse the previous winner first',async()=>{
  let active=0,max=0;const calls=[];
  const pick=createPenguPicker({probe:async value=>{calls.push(value);active++;max=Math.max(max,active);try{await new Promise(r=>setTimeout(r,10));if(value===url('bad'))throw Object.assign(Error('bad gateway'),{status:502});return true;}finally{active--;}}});
