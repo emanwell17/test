@@ -1,7 +1,9 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {mkdtemp,rm} from 'node:fs/promises';import {join} from 'node:path';import {tmpdir} from 'node:os';
 import {penguManifest,penguReference,penguMediaUrl,penguExpiry,createPenguCatalog,createPenguResolver} from './pengu-source.mjs';
-import {mediaTarget} from '../deploy/pxxl-relay/relay.mjs';
+import {existsSync} from 'node:fs';
+const relayModule=new URL('../deploy/pxxl-relay/relay.mjs',import.meta.url);
+const {mediaTarget}=await import(existsSync(relayModule)?relayModule:new URL('../relay.mjs',import.meta.url));
 const base='https://pengu.uk/'+encodeURIComponent(JSON.stringify({auth_token:'test-not-a-real-token'}));
 const manifestUrl=base+'/manifest.json';const ref=base+'/stream/tv/pp-live%3Apengutv~a1_123.json';
 const source=expires=>'https://pengu.uk/hls/pengutv/abc/index.m3u8?psig='+Math.floor(expires/1000)+'.test';

@@ -37,7 +37,7 @@ async function load(){
     database.version=cacheVersion;
    }
   }catch{database={version:cacheVersion,day:'',matches:{},completedSports:[]};}
-  const provider=await configuredCncManifest()?(process.env.PLAYBACK_PROVIDER==='pengu'?'pengu':process.env.PLAYBACK_PROVIDER==='easyplay'?'easyplay':'cnc'):'flixnest';
+  const provider=await configuredCncManifest()?(process.env.PLAYBACK_PROVIDER==='pengu'?'pengu-v2':process.env.PLAYBACK_PROVIDER==='easyplay'?'easyplay':'cnc'):'flixnest';
   if(database.sourceProvider!==provider){
    for(const record of Object.values(database.matches)){record.channels=(record.channels||[]).filter(channel=>provider!=='flixnest'?cncMediaUrl(channel.url):flixChannelUrl(channel.url));record.preparedDay='';}
    database.sourceProvider=provider;database.completedSports=[];
@@ -385,4 +385,5 @@ export function startDailyPreparation(){
  timer=setInterval(()=>{void prepareDailyChannels().catch(()=>{});},5*60000);timer.unref();
  return ()=>clearInterval(timer);
 }
+
 

@@ -1,7 +1,9 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {mkdtemp,rm} from 'node:fs/promises';import {join} from 'node:path';import {tmpdir} from 'node:os';
 import {createEasyplayResolver,easyplayMediaUrl} from './easyplay-source.mjs';
-import {createCncCatalog} from './cnc-source.mjs';import {mediaTarget} from '../deploy/pxxl-relay/relay.mjs';
+import {createCncCatalog} from './cnc-source.mjs';import {existsSync} from 'node:fs';
+const relayModule=new URL('../deploy/pxxl-relay/relay.mjs',import.meta.url);
+const {mediaTarget}=await import(existsSync(relayModule)?relayModule:new URL('../relay.mjs',import.meta.url));
 const base='https://cncverse.dpdns.org/u/'+'a'.repeat(32);
 const id='cnc:'+Buffer.from('EasyPlayLiveTV::'+JSON.stringify({streamId:'123',name:'UK| SKY SPORTS HD'})).toString('base64');
 const source='http://85.137.55.250/live/test-user/test-pass/123.m3u8';
