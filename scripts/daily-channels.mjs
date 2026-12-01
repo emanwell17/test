@@ -26,6 +26,7 @@ let loaded, database, preparing, timer, resources, resourcePending;
 const cacheVersion = 20;
 let dailyPlaylist, playlistPending,cncCatalog,cncManifest,eventLookup;
 let playlistDiskPending, playlistRetryAt=0;
+export function discoveryHealth(){return {channelEntries:dailyPlaylist?.index?[...dailyPlaylist.index.values()].reduce((n,a)=>n+a.length,0):0,scheduleEvents:resources?.events?.length||0,scheduleAvailable:Boolean(resources?.scheduleAvailable),indexLoading:Boolean(playlistPending),dailyPreparing:Boolean(preparing),activeLookups:cncDiscoveries.size};}
 async function get(url,type='json') { const r=await fetch(url,{signal:AbortSignal.timeout(25000)});if(!r.ok){const error=Error(`Upstream HTTP ${r.status}`);error.status=r.status;throw error;}return type==='text'?r.text():r.json(); }
 async function load(){
  if(!loaded)loaded=(async()=>{
