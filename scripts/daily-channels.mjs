@@ -275,6 +275,13 @@ async function cncDailyChannels(fixture,{background=false}={}){
  await load();const key=fixtureKey(fixture),saved=database.matches[key];
  const valid=saved?.playbackProvider==='cnc';
  const reply=record=>({key,channels:record.channels.map(({url,...c})=>c),match:record.match,complete:true,waitingForEvent:!record.channels.length&&fixture.start>Date.now()});
+ // An empty result can predate a completed metadata import. Rematch the current
+ // in-memory inputs before honoring its negative-cache timer; no upstream I/O.
+ if(valid&&!saved.channels.length&&dailyPlaylist?.index&&resources?.events?.length){
+  const prepared=prepareFixture(fixture,resources.events,dailyPlaylist.index);
+  const channels=await configuredChannels(fixture,prepared.channels.filter(c=>cncMediaUrl(c.url)));
+  if(channels.length){Object.assign(saved,{fixture,channels,match:prepared.match,checkedAt:Date.now(),preparedDay:day()});void save().catch(()=>{});return reply(saved);}
+ }
  const fresh=valid&&(saved.channels.length?(saved.preparedDay===day()||saved.checkedAt>Date.now()-5*60000):saved.checkedAt>Date.now()-5*60000);
  if(fresh)return reply(saved);
  if(!cncDiscoveries.has(key)){
