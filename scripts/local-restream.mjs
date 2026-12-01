@@ -6,11 +6,20 @@ import {tmpdir} from 'node:os';
 import http from 'node:http';
 import {spawn} from 'node:child_process';
 import {createHmac,timingSafeEqual} from 'node:crypto';
-import {mkdir,readFile,readdir,unlink,writeFile} from 'node:fs/promises';
+import {mkdir,readFile,readdir,unlink,writeFile,stat} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {join,resolve} from 'node:path';
 const restreamSource=value=>{if(penguMediaUrl(value)||easyplayMediaUrl(value)||cncMediaUrl(value))return value;try{const u=new URL(value);return u.origin==='https://vps-65a08dc7.vps.ovh.ca'&&!u.username&&!u.password&&!u.hash&&/^\/(svt|trtv|d4k|dino|cloud)\/hls\/\d+\.m3u8$/.test(u.pathname)?u.href:null;}catch{return null;}};
 const ORIGINS=new Set(['https://scorezonetv.live','https://www.scorezonetv.live','https://scorezone.cv','https://scorezonetv.cv','http://192.168.0.164:5173','http://localhost:5173','http://127.0.0.1:5173','http://192.168.0.164:5174','http://localhost:5174','http://127.0.0.1:5174']);
+export async function pruneCompletedSegments(dir,{now=Date.now(),maxAgeMs=120000,maxBytes=32*1024*1024}={}){
+ const files=[];
+ for(const name of await readdir(dir).catch(()=>[]))if(/^seg_\d+_\d+\.ts$/.test(name)){
+  const details=await stat(join(dir,name)).catch(()=>null);if(details?.isFile())files.push({name,size:details.size,time:details.mtimeMs});
+ }
+ let bytes=0;for(const file of files.sort((a,b)=>b.time-a.time)){
+  if(now-file.time>maxAgeMs||bytes+file.size>maxBytes)await unlink(join(dir,file.name)).catch(()=>{});else bytes+=file.size;
+ }
+}
 export function createFeedManager({start,now=Date.now,idleMs=60000,maxFeeds=8}){
  const feeds=new Map();
  return {
@@ -53,7 +62,10 @@ export async function startRestreamServer(){
   const dir=join(root,id);await mkdir(dir,{recursive:true});
   // Delete individual files only inside this channel's generated directory.
   if(!resolve(dir).startsWith(resolve(root)+ '\\')&&!resolve(dir).startsWith(resolve(root)+'/'))throw Error('Invalid output path');
-  for(const file of await readdir(dir))if(/^(?:index\.m3u8|seg_\d+_\d+\.ts)(?:\.tmp)?$/.test(file))await unlink(join(dir,file)).catch(()=>{});
+  // A browser can still be fetching a completed segment advertised by the old
+  // generation. Retain a bounded grace window rather than deleting it on restart.
+  await pruneCompletedSegments(dir);
+  for(const file of await readdir(dir))if(file==='index.m3u8'||/^(?:index\.m3u8|seg_\d+_\d+\.ts)\.tmp$/.test(file))await unlink(join(dir,file)).catch(()=>{});
   const generation=Date.now();
   const args=['-hide_banner','-loglevel','error','-nostdin','-protocol_whitelist','http,https,tcp,tls,crypto','-rw_timeout','65000000','-fflags','+genpts','-analyzeduration','1000000','-probesize','1000000','-i',`${restreamInternalOrigin}/input/${id}/index.m3u8`,'-map','0:v:0','-map','0:a:0?','-c:v','copy','-c:a','aac','-profile:a','aac_low','-b:a','128k','-ac','2','-ar','48000','-f','hls','-hls_time','4','-hls_start_number_source','epoch','-hls_list_size','6','-hls_delete_threshold','2','-hls_flags','delete_segments+omit_endlist+temp_file+discont_start','-hls_segment_filename',join(dir,`seg_${generation}_%06d.ts`),join(dir,'index.m3u8')];
   const child=spawn(process.env.FFMPEG_PATH||'ffmpeg',args,{windowsHide:true,stdio:['ignore','ignore','pipe']});
@@ -119,13 +131,16 @@ export async function startRestreamServer(){
    const config=configs.get(access.id);if(!config)return send(res,404,'Select channel again',cors);
    const waitUntil=cooldowns.get(access.id)||0;
    if(waitUntil>Date.now())return send(res,503,'Provider cooling down',{...cors,'Retry-After':String(Math.ceil((waitUntil-Date.now())/1000))});
-   const feed=await manager.get(access.id,config);
+   // Only playlist requests may start/restart an ingest. Old segment requests
+   // must never replace a feed or destroy files needed by another viewer.
+   const playlist=media[2]==='index.m3u8';
+   const feed=playlist?await manager.get(access.id,config):{dir:join(root,access.id),stopped:false};
    let bytes;
    for(let attempt=0;attempt<(media[2]==='index.m3u8'?80:1);attempt++){
     try{bytes=await readFile(join(feed.dir,media[2]));if(bytes.length)break;}catch{}
     if(feed.stopped)throw Error('Input stopped');await new Promise(resolve=>setTimeout(resolve,500));
    }
-   if(!bytes?.length) return send(res,503,'Feed preparing',cors);
+   if(!bytes?.length) return send(res,playlist?503:410,playlist?'Feed preparing':'Segment expired; reload the live playlist',cors);
    manager.touch(access.id);
    const headers={...cors,'Content-Type':media[2]==='index.m3u8'?'application/vnd.apple.mpegurl':'video/mp2t'};
    if(media[2].endsWith('.ts')){
@@ -138,7 +153,8 @@ export async function startRestreamServer(){
  const cleanup=setInterval(()=>manager.sweep(),10000);cleanup.unref();
  const diskCleanup=setInterval(async()=>{
   for(const id of await readdir(root).catch(()=>[]))if(/^[a-f0-9]{24}$/.test(id)&&!manager.has(id)){
-   for(const file of await readdir(join(root,id)).catch(()=>[]))if(/^(?:index\.m3u8|seg_\d+_\d+\.ts)(?:\.tmp)?$/.test(file))await unlink(join(root,id,file)).catch(()=>{});
+   const dir=join(root,id);await pruneCompletedSegments(dir);
+   for(const file of await readdir(dir).catch(()=>[]))if(file==='index.m3u8'||/^(?:index\.m3u8|seg_\d+_\d+\.ts)\.tmp$/.test(file))await unlink(join(dir,file)).catch(()=>{});
   }
  },60000);diskCleanup.unref();
  server.listen(restreamPort,managed?'127.0.0.1':'0.0.0.0',()=>console.log('Local shared restream ready'));

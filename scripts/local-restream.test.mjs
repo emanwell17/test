@@ -1,6 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createFeedManager} from './local-restream.mjs';
+import {createFeedManager,pruneCompletedSegments} from './local-restream.mjs';
+import {mkdtemp,writeFile,utimes,readdir,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';import {join} from 'node:path';
+test('restart grace retains recent completed segments within age and byte limits',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'restream-grace-'));const now=Date.now();
+ try{
+  for(const [name,age]of [['seg_1_1.ts',1000],['seg_1_2.ts',2000],['seg_1_3.ts',130000]]){
+   await writeFile(join(dir,name),'1234');await utimes(join(dir,name),(now-age)/1000,(now-age)/1000);
+  }
+  await writeFile(join(dir,'unrelated.txt'),'keep');
+  await pruneCompletedSegments(dir,{now,maxBytes:8});let files=await readdir(dir);
+  assert(files.includes('seg_1_1.ts'));assert(files.includes('seg_1_2.ts'));assert(!files.includes('seg_1_3.ts'));assert(files.includes('unrelated.txt'));
+  await pruneCompletedSegments(dir,{now,maxBytes:4});files=await readdir(dir);
+  assert(files.includes('seg_1_1.ts'));assert(!files.includes('seg_1_2.ts'));
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
 test('concurrent viewers share one ingest and idle channels shut down',async()=>{
  let now=1000,starts=0,stops=0;
  const manager=createFeedManager({now:()=>now,idleMs:60000,start:async()=>{starts++;return{stop:()=>stops++};}});
