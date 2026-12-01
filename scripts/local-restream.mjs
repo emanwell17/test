@@ -11,13 +11,15 @@ import {fileURLToPath} from 'node:url';
 import {join,resolve} from 'node:path';
 const restreamSource=value=>{if(penguMediaUrl(value)||easyplayMediaUrl(value)||cncMediaUrl(value))return value;try{const u=new URL(value);return u.origin==='https://vps-65a08dc7.vps.ovh.ca'&&!u.username&&!u.password&&!u.hash&&/^\/(svt|trtv|d4k|dino|cloud)\/hls\/\d+\.m3u8$/.test(u.pathname)?u.href:null;}catch{return null;}};
 const ORIGINS=new Set(['https://scorezonetv.live','https://www.scorezonetv.live','https://scorezone.cv','https://scorezonetv.cv','http://192.168.0.164:5173','http://localhost:5173','http://127.0.0.1:5173','http://192.168.0.164:5174','http://localhost:5174','http://127.0.0.1:5174']);
-export async function pruneCompletedSegments(dir,{now=Date.now(),maxAgeMs=120000,maxBytes=32*1024*1024}={}){
+export async function pruneCompletedSegments(dir,{now=Date.now(),maxAgeMs=120000,maxBytes=64*1024*1024,preservePlaylist=false}={}){
+ const advertised=new Set();
+ if(preservePlaylist){const playlist=await readFile(join(dir,'index.m3u8'),'utf8').catch(()=>'');for(const line of playlist.split(/\r?\n/))if(/^seg_\d+_\d+\.ts$/.test(line.trim()))advertised.add(line.trim());}
  const files=[];
  for(const name of await readdir(dir).catch(()=>[]))if(/^seg_\d+_\d+\.ts$/.test(name)){
   const details=await stat(join(dir,name)).catch(()=>null);if(details?.isFile())files.push({name,size:details.size,time:details.mtimeMs});
  }
- let bytes=0;for(const file of files.sort((a,b)=>b.time-a.time)){
-  if(now-file.time>maxAgeMs||bytes+file.size>maxBytes)await unlink(join(dir,file.name)).catch(()=>{});else bytes+=file.size;
+ let bytes=0;for(const file of files.sort((a,b)=>Number(advertised.has(b.name))-Number(advertised.has(a.name))||b.time-a.time)){
+  if(!advertised.has(file.name)&&(now-file.time>maxAgeMs||bytes+file.size>maxBytes))await unlink(join(dir,file.name)).catch(()=>{});else bytes+=file.size;
  }
 }
 export function createFeedManager({start,now=Date.now,idleMs=60000,maxFeeds=8}){
@@ -67,7 +69,7 @@ export async function startRestreamServer({onInputFailure=()=>{}}={}){
   await pruneCompletedSegments(dir);
   for(const file of await readdir(dir))if(file==='index.m3u8'||/^(?:index\.m3u8|seg_\d+_\d+\.ts)\.tmp$/.test(file))await unlink(join(dir,file)).catch(()=>{});
   const generation=Date.now();
-  const args=['-hide_banner','-loglevel','error','-nostdin','-protocol_whitelist','http,https,tcp,tls,crypto','-rw_timeout','65000000','-fflags','+genpts','-analyzeduration','1000000','-probesize','1000000','-i',`${restreamInternalOrigin}/input/${id}/index.m3u8`,'-map','0:v:0','-map','0:a:0?','-c:v','copy','-c:a','aac','-profile:a','aac_low','-b:a','128k','-ac','2','-ar','48000','-f','hls','-hls_time','4','-hls_start_number_source','epoch','-hls_list_size','6','-hls_delete_threshold','2','-hls_flags','delete_segments+omit_endlist+temp_file+discont_start','-hls_segment_filename',join(dir,`seg_${generation}_%06d.ts`),join(dir,'index.m3u8')];
+  const args=['-hide_banner','-loglevel','error','-nostdin','-protocol_whitelist','http,https,tcp,tls,crypto','-rw_timeout','65000000','-fflags','+genpts','-analyzeduration','1000000','-probesize','1000000','-i',`${restreamInternalOrigin}/input/${id}/index.m3u8`,'-map','0:v:0','-map','0:a:0?','-c:v','copy','-c:a','aac','-profile:a','aac_low','-b:a','128k','-ac','2','-ar','48000','-f','hls','-hls_time','4','-hls_start_number_source','epoch','-hls_list_size','6','-hls_flags','omit_endlist+temp_file+discont_start','-hls_segment_filename',join(dir,`seg_${generation}_%06d.ts`),join(dir,'index.m3u8')];
   const child=spawn(process.env.FFMPEG_PATH||'ffmpeg',args,{windowsHide:true,stdio:['ignore','ignore','pipe']});
   // Do not expose FFmpeg diagnostics: they can contain signed upstream URLs.
   let lastError='';child.stderr.on('data',chunk=>{lastError=(lastError+chunk).slice(-2048);void writeFile(join(dir,'status.log'),lastError.replace(/https?:\/\/\S+/g,'[url]').replace(/\/hls\/[\w-]+/g,'/hls/[redacted]')).catch(()=>{});});
@@ -151,6 +153,12 @@ export async function startRestreamServer({onInputFailure=()=>{}}={}){
   }catch(error){failure(/capacity/.test(error.message)?'feed-capacity':/Input stopped/.test(error.message)?'input-stopped':/Input unavailable/.test(error.message)?'input-unavailable':'feed-request-failed');return send(res,/capacity/.test(error.message)?503:502,'Restream temporarily unavailable',{...cors,...(/capacity/.test(error.message)?{'Retry-After':'5'}:{})});}
  });
  const cleanup=setInterval(()=>manager.sweep(),10000);cleanup.unref();
+ let pruning=false;
+ const segmentCleanup=setInterval(async()=>{
+  if(pruning)return;pruning=true;
+  try{for(const id of await readdir(root).catch(()=>[]))if(/^[a-f0-9]{24}$/.test(id)&&manager.has(id))await pruneCompletedSegments(join(root,id),{preservePlaylist:true});}
+  finally{pruning=false;}
+ },10000);segmentCleanup.unref();
  const diskCleanup=setInterval(async()=>{
   for(const id of await readdir(root).catch(()=>[]))if(/^[a-f0-9]{24}$/.test(id)&&!manager.has(id)){
    const dir=join(root,id);await pruneCompletedSegments(dir);
@@ -162,4 +170,5 @@ export async function startRestreamServer({onInputFailure=()=>{}}={}){
  return server;
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url))await startRestreamServer();
+
 

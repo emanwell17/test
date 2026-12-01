@@ -16,6 +16,19 @@ test('restart grace retains recent completed segments within age and byte limits
   assert(files.includes('seg_1_1.ts'));assert(!files.includes('seg_1_2.ts'));
  }finally{await rm(dir,{recursive:true,force:true});}
 });
+test('live cleanup protects advertised segments and keeps recently requested old segments',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'restream-live-window-'));const now=Date.now();
+ try{
+  for(const [name,age]of [['seg_1_1.ts',57000],['seg_1_2.ts',150000],['seg_1_3.ts',180000]]){
+   await writeFile(join(dir,name),'1234');await utimes(join(dir,name),(now-age)/1000,(now-age)/1000);
+  }
+  await writeFile(join(dir,'index.m3u8'),'#EXTM3U\nseg_1_3.ts\n');
+  await pruneCompletedSegments(dir,{now,maxBytes:8,preservePlaylist:true});const files=await readdir(dir);
+  assert(files.includes('seg_1_1.ts'),'a segment requested after 57 seconds must still exist');
+  assert(!files.includes('seg_1_2.ts'),'unadvertised expired files must be removed');
+  assert(files.includes('seg_1_3.ts'),'never delete a file still advertised by the current playlist');
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
 test('concurrent viewers share one ingest and idle channels shut down',async()=>{
  let now=1000,starts=0,stops=0;
  const manager=createFeedManager({now:()=>now,idleMs:60000,start:async()=>{starts++;return{stop:()=>stops++};}});
