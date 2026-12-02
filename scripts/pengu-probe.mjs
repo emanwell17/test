@@ -53,7 +53,7 @@ export function createPenguPicker({probe,now=Date.now,attemptMs=6000,totalMs=120
  const pick=async(streams,{reference,channel}={})=>{
   const permit4k=Boolean(channel?.locked||isFourK(channel||{}));
   const key=reference+'|'+permit4k;const last=preferred.get(key);
-  const unique=new Map();for(const stream of streams){const label=String(stream.name||'')+' '+String(stream.title||'');
+  const unique=new Map();for(const stream of streams){const label=String(stream.name||'')+' '+String(stream.title||'')+' '+String(stream.description||'');
    if(excludedCodec({name:label})||(!permit4k&&/\b(?:4k|uhd|2160p|3840p)\b/i.test(label.normalize('NFKC'))))continue;
    const id=identity(stream.url);if((failed.get(id)||0)<=now()&&!unique.has(id))unique.set(id,stream);
   }

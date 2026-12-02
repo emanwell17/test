@@ -33,6 +33,19 @@ export function createPenguCatalog({manifestUrl,dataRoot,fetcher=(...args)=>fetc
   const job=(async()=>{const metas=await query(text);merge(metas);searches.set(key,now()+(metas.length?86400000:30*60000));await persist();return channels;})().catch(error=>{searches.set(key,now()+5*60000);throw error;}).finally(()=>searchPending.delete(key));searchPending.set(key,job);return job;
  };catalog.revision=()=>channels.length;return catalog;
 }
+export function penguChannelStreams(streams,channel){
+ if(!channel?.name)return [];
+ const normalize=value=>channelIdentity(String(value).normalize('NFKC').replace(/\bARENA\s+(\d+)\s+PREMIUM\b/gi,'ARENA PREMIUM $1'));
+ const wanted=normalize(channel.name);
+ const matches=(streams||[]).flatMap(stream=>{
+  const label=String(stream.description||'').match(/^🍿\s*(.+)$/mu)?.[1]||String(stream.title||'').split('\n')[0].replace(/^🍿\s*/u,'').trim();
+  if(!label)return [];
+  const actual=normalize(label);
+  return wanted.name&&actual.name===wanted.name?[{stream,region:actual.region}]:[];
+ });
+ const regions=new Set(matches.map(match=>match.region));
+ return matches.filter(match=>wanted.region?match.region===wanted.region:regions.size===1).map(match=>match.stream);
+}
 export function createPenguResolver({fetcher=(...args)=>fetch(...args),now=Date.now,probe}={}){
  const saved=new Map(),pending=new Map(),retryAt=new Map();const picker=createPenguPicker({now,probe:probe||((url,{signal})=>probePenguMedia(url,{signal,fetcher}))});
  const resolve=async (reference,channel)=>{
@@ -40,7 +53,7 @@ export function createPenguResolver({fetcher=(...args)=>fetch(...args),now=Date.
   if(!penguReference(reference))throw Error('Invalid Pengu reference');const hit=saved.get(key);if(hit?.expires>now())return hit.url;if(pending.has(key))return pending.get(key);
   if((retryAt.get(key)||0)>now())throw Error('Pengu playback metadata cooling down');
   const options={signal:AbortSignal.timeout(25000),redirect:'error'};
-  const readSource=async ref=>{const r=await fetcher(ref,options);if(!r.ok)throw Object.assign(Error('Pengu playback metadata HTTP '+r.status),{status:r.status,repairReference:true});const d=await r.json();const streams=(d.streams||[]).filter(s=>penguMediaUrl(s.url)&&(penguExpiry(s.url)||0)>now()+60000);if(!streams.length)throw Object.assign(Error('No compatible Pengu HLS URL'),{repairReference:true});return picker(streams,{reference,channel});};
+  const readSource=async ref=>{const r=await fetcher(ref,options);if(!r.ok)throw Object.assign(Error('Pengu playback metadata HTTP '+r.status),{status:r.status,repairReference:true});const d=await r.json();const streams=(channel?.name?penguChannelStreams(d.streams,channel):d.streams||[]).filter(s=>penguMediaUrl(s.url)&&(penguExpiry(s.url)||0)>now()+60000);if(!streams.length)throw Object.assign(Error('No compatible Pengu HLS URL'),{repairReference:true});return picker(streams,{reference,channel});};
   const job=(async()=>{let url;try{url=await readSource(reference);}catch(error){
    if(!error.repairReference||!channel?.name||error.status===401||error.status===403)throw error;
    const wanted=channelIdentity(channel.name),base=new URL(reference).origin+'/'+new URL(reference).pathname.split('/')[1];

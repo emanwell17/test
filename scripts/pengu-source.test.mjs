@@ -1,6 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {mkdtemp,rm} from 'node:fs/promises';import {join} from 'node:path';import {tmpdir} from 'node:os';
-import {penguManifest,penguReference,penguMediaUrl,penguExpiry,createPenguCatalog,createPenguResolver} from './pengu-source.mjs';
+import {penguManifest,penguReference,penguMediaUrl,penguExpiry,createPenguCatalog,createPenguResolver,penguChannelStreams} from './pengu-source.mjs';
 import {existsSync} from 'node:fs';
 const relayModule=new URL('../deploy/pxxl-relay/relay.mjs',import.meta.url);
 const {mediaTarget}=await import(existsSync(relayModule)?relayModule:new URL('../relay.mjs',import.meta.url));
@@ -35,7 +35,7 @@ test('stale dedicated-channel references repair to one exact named channel witho
  const resolve=createPenguResolver({probe:async()=>true,fetcher:async url=>{calls.push(url);
   if(url===ref)return Response.json({streams:[]});
   if(url.includes('/catalog/'))return Response.json({metas:[{id:'pp-live:pengutv~a2_999',name:'📺 UK┃ L2 | ACCRINGTON STANLEY'}]});
-  assert.equal(url,fresh);return Response.json({streams:[{url:source(Date.now()+3600000)}]});
+  assert.equal(url,fresh);return Response.json({streams:[{description:'🍿 UK: L2 | ACCRINGTON STANLEY',url:source(Date.now()+3600000)}]});
  }});
  assert(penguMediaUrl(await resolve(ref,{name:'L2: ACCRINGTON STANLEY'})));assert.equal(calls.length,3);
  await resolve(ref,{name:'L2: ACCRINGTON STANLEY'});assert.equal(calls.length,3);
@@ -74,4 +74,14 @@ test('English broadcaster lookups retain reserved metadata capacity after ordina
  assert.equal(queries.length,41);assert(entries.some(c=>c.name==='NZ: SKY SPORT 3 HD'));
  await catalog.search('sky sport 3',{priority:true});assert.equal(queries.length,41);
  }finally{await rm(root,{recursive:true,force:true});}
+});
+
+test('selected channel filters mixed event bundles before any playback probe',async()=>{
+ const now=Date.now(),wrong=source(now+3600000),right=wrong.replace('/abc/','/sky3/'),probed=[];
+ const streams=[{url:wrong,description:'🍿 HR: ARENA SPORT 1 HD'},{url:wrong.replace('/abc/','/de3/'),description:'🍿 DE: SKY SPORT 3 HD'},{url:right,description:'🍿 NZ: SKY SPORT 3 RAW'},{url:wrong.replace('/abc/','/sky5/'),description:'🍿 NZ: SKY SPORT 5 HD'},{url:wrong.replace('/abc/','/unlabelled/')}];
+ assert.deepEqual(penguChannelStreams(streams,{name:'NZ: SKY SPORT 3 HD'}).map(s=>s.url),[right]);
+ const resolve=createPenguResolver({fetcher:async()=>Response.json({streams}),probe:async url=>{probed.push(url);return true;}});
+ assert.equal(await resolve(ref,{name:'NZ: SKY SPORT 3 HD'}),right);assert.deepEqual(probed,[right]);
+ const onlyWrong=createPenguResolver({fetcher:async url=>url===ref?Response.json({streams:streams.filter(s=>s.url!==right)}):Response.json({metas:[]}),probe:async()=>{assert.fail('wrong channel opened');}});
+ await assert.rejects(onlyWrong(ref,{name:'NZ: SKY SPORT 3 HD'}),/No compatible/);
 });
