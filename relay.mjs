@@ -169,7 +169,7 @@ export function createRelay({ secret, apiKey, allowedOrigins = [], ttlSeconds = 
         for await (const chunk of req) { size += chunk.length; if (size > 16384) throw fail('Request too large', 413); chunks.push(chunk); }
         let data; try { data = JSON.parse(Buffer.concat(chunks)); } catch { throw fail('Invalid JSON'); }
         const url = mediaTarget(data.url, true);
-        const expires = Math.min(now() + Math.max(60, Math.min(3600, Number(ttlSeconds) || 600)) * 1000, Number(data.expiresAt) || Infinity);
+        const expires = Math.min(now() + Math.max(60, Math.min(3600, Number(data.ttlSeconds) || Number(ttlSeconds) || 600)) * 1000, Number(data.expiresAt) || Infinity);
         if (expires <= now()) throw fail('Access has expired', 403);
         if (data.validate !== false) {
           const upstream = await get(url.href);

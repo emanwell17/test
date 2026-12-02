@@ -13,6 +13,16 @@ async function call(handler, path, { method = 'GET', body, headers = {} } = {}) 
   await handler(req, res); return result;
 }
 const session = handler => call(handler, '/api/sessions', { method: 'POST', headers: { authorization: `Bearer ${apiKey}` }, body: { url: source } });
+
+test('authenticated operator can request one hour while default and entitlement caps remain',async()=>{
+ const handler=createRelay({secret,apiKey,now:()=>1000,fetcher:()=>{throw Error('No media probing');}});
+ const issue=body=>call(handler,'/api/sessions',{method:'POST',headers:{authorization:`Bearer ${apiKey}`},body:{url:source,validate:false,...body}});
+ assert.equal(JSON.parse((await issue({})).body).expiresAt,601000);
+ assert.equal(JSON.parse((await issue({ttlSeconds:3600})).body).expiresAt,3601000);
+ assert.equal(JSON.parse((await issue({ttlSeconds:7200})).body).expiresAt,3601000);
+ assert.equal(JSON.parse((await issue({ttlSeconds:3600,expiresAt:91000})).body).expiresAt,91000);
+ assert.equal((await call(handler,'/api/sessions',{method:'POST',body:{url:source,validate:false,ttlSeconds:3600}})).status,401);
+});
 test('site integration creates a session without scanning media and caps it at entitlement expiry', async () => {
   const handler = createRelay({secret,apiKey,now:()=>1000,fetcher:()=>{throw new Error('Must not scan media');}});
   const response = await call(handler,'/api/sessions',{method:'POST',headers:{authorization:`Bearer ${apiKey}`},body:{url:source,validate:false,expiresAt:91000}});
