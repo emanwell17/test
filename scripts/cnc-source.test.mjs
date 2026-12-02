@@ -47,3 +47,10 @@ test('CNC searches persist hits and misses, coalesce callers, and limit hourly r
   time+=31*60000;await get.search('absent');assert.equal(calls,initial+61);
  }finally{await rm(directory,{recursive:true,force:true});}
 });
+
+test('UK and US Daddy broadcasters match regional labels and keep different feeds before variants',()=>{
+ const channels=[{id:'us1',name:'US: USA NETWORK EAST HD'},{id:'us2',name:'US: USA NETWORK WEST HD'},{id:'uk1',name:'UK: SKY SPORTS MAIN EVENTS FHD'},{id:'uk2',name:'UK: SKY SPORTS MAIN EVENT 50 FPS'},{id:'uk3',name:'UK: Main Event'},{id:'foreign',name:'AU: SKY SPORTS MAIN EVENT HD'}];
+ const result=matchingCncChannels(['USA Network','Sky Sports Main Event'],channels);
+ assert.deepEqual(result.map(c=>c.id),['us1','uk1','us2','uk2','uk3']);
+ assert.equal(matchingCncChannels(['Sky Sport 5 NZ'],[{id:'de',name:'DE: SKY SPORT 5 HD'}]).length,0);
+});

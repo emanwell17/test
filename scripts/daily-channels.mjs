@@ -42,9 +42,9 @@ async function load(){
    for(const record of Object.values(database.matches)){record.channels=(record.channels||[]).filter(channel=>provider!=='flixnest'?cncMediaUrl(channel.url):flixChannelUrl(channel.url));record.preparedDay='';}
    database.sourceProvider=provider;database.completedSports=[];
   }
-  if(provider!=='flixnest'&&database.matchingPolicy!=='daddy-only-v1'){
+  if(provider!=='flixnest'&&database.matchingPolicy!=='daddy-only-v2-uk-us'){
    for(const record of Object.values(database.matches)){record.channels=[];record.match=null;record.preparedDay='';record.checkedAt=0;}
-   database.completedSports=[];database.matchingPolicy='daddy-only-v1';
+   database.completedSports=[];database.matchingPolicy='daddy-only-v2-uk-us';
   }
   return database;
  })();
@@ -299,6 +299,7 @@ async function cncDailyChannels(fixture,{background=false}={}){
 }
 function broadcasterQuery(name){
  if(/\busa network\b/i.test(name))return 'usa network';
+ if(/\bsky sports? main events?\b/i.test(name))return 'main event';
  return channelIdentity(name).name.replace(/sportdigital/g,'sport digital');
 }
 async function discoverCncChannels(fixture){
@@ -311,8 +312,8 @@ async function discoverCncChannels(fixture){
  for(let offset=0;offset<queries.length;offset+=3)await Promise.all(queries.slice(offset,offset+3).map(query=>cncCatalog.search(query).catch(()=>[])));
  all=await cncCatalog();index=playlistIndex(all);
  const prepared=prepareFixture(fixture,source.events,index,{eventFallback:false});
- const channels=new Map(prepared.channels.filter(c=>cncMediaUrl(c.url)).map(c=>[c.id,c]));
- for(const channel of matchingCncChannels(names,all))channels.set(channel.id,streamTier(channel));
+ const channels=new Map(matchingCncChannels(names,all).map(channel=>[channel.id,streamTier(channel)]));
+ for(const channel of prepared.channels.filter(c=>cncMediaUrl(c.url)))if(!channels.has(channel.id))channels.set(channel.id,channel);
  const selected=prioritizeChannels([...channels.values()]);
  const chosen=selected.slice(0,8);for(const channel of selected)if(channel.locked&&!chosen.some(c=>c.id===channel.id))chosen.push(channel);
  const previous=database.matches[key];

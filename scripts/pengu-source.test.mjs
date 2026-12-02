@@ -47,3 +47,19 @@ test('stale reference recovery rejects a different region and backs off failures
  await assert.rejects(resolve(ref,{name:'UK: SKY SPORTS'}),/No compatible/);
  assert.equal(calls,2);await assert.rejects(resolve(ref,{name:'UK: SKY SPORTS'}),/cooling down/);assert.equal(calls,2);
 });
+
+test('daily metadata seeds US and UK broadcasters before the per-match search budget is used',async()=>{
+ const root=await mkdtemp(join(tmpdir(),'pengu-uk-us-'));let time=1700000000000;const queries=[];
+ try{
+ const catalog=createPenguCatalog({manifestUrl,dataRoot:root,now:()=>time,fetcher:async url=>{
+  const query=decodeURIComponent(url.split('/search=')[1].split('&')[0]);queries.push(query);
+  const metas=query==='usa network'?[{id:'pp-live:pengutv~a1_111',name:'US: USA NETWORK EAST HD'}]:query==='main event'?[{id:'pp-live:pengutv~a1_222',name:'UK: SKY SPORTS MAIN EVENT FHD'}]:[];
+  return Response.json({metas});
+ }});
+ for(let i=0;i<60;i++)await catalog.search('unrelated '+i);
+ const entries=await catalog();
+ assert(entries.some(c=>c.name==='US: USA NETWORK EAST HD'));
+ assert(entries.some(c=>c.name==='UK: SKY SPORTS MAIN EVENT FHD'));
+ assert(queries.includes('usa network'));assert(queries.includes('main event'));
+ }finally{await rm(root,{recursive:true,force:true});}
+});

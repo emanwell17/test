@@ -146,7 +146,7 @@ const regions = { russia:'ru', ru:'ru', india:'in', in:'in', pakistan:'pk', pk:'
 export function channelIdentity(value) {
   value=String(value).normalize('NFKC').replace(/\b(?:russia|ru)\b/gi,'Russia').replace(/\(\s*solo eventos\s*\)/gi,'').replace(/\b(?:full|hdr|low)\b/gi,'')
     .replace(/\b(?:NBC\s+)?USA NETWORK(?:\s*(?:\(|\[)?(?:EAST|WEST)(?:\)|\])?)?/gi,'USA NETWORK');
-  let name = key(String(value).normalize('NFKC')).replace(/\b(?:fhd|uhd|hd|sd|4k|8k|raw|hevc|h265|1080p|720p|2160p|3840p|50fps|60fps)\b\+?/g, '').replace(/([a-z])(\d)/g, '$1 $2').replace(/\b(?:sports?)\s*(\d+)/g, 'sport $1').replace(/\bsports\b/g, 'sport').replace(/\s+/g, ' ').trim();
+  let name = key(String(value).normalize('NFKC')).replace(/\b(?:fhd|uhd|hd|sd|4k|8k|raw|hevc|h265|1080p|720p|2160p|3840p|50fps|60fps)\b\+?/g, '').replace(/([a-z])(\d)/g, '$1 $2').replace(/\b(?:25|30|50|60)\s*fps\b/g, '').replace(/\b(?:sports?)\s*(\d+)/g, 'sport $1').replace(/\bsports\b/g, 'sport').replace(/\s+/g, ' ').trim();
   const tokens = name.split(' '), locations = [...new Set(tokens.filter(t => regions[t]).map(t => regions[t]))];
   name = tokens.filter(t => !regions[t]).join(' ');
   if(/\bUSA NETWORK\b/i.test(value))name=name.replace(/\b(?:east|west)\b/g,'').replace(/\s+/g,' ').trim();
@@ -157,6 +157,9 @@ export function channelIdentity(value) {
     name = `movistar laliga${movistar[1] ? ` ${movistar[1]}` : ''}`;
     if (!locations.length) locations.push('es');
   }
+  name=name.replace(/^sky sport main events$/,'sky sport main event');
+  if(name==='main event'&&locations.length===1&&locations[0]==='uk')name='sky sport main event';
+  if(!locations.length&&/^sky sport (?:main event|premier league|football|cricket|golf|action|arena|mix|news|tennis|racing|f 1)$/.test(name))locations.push('uk');
   if(name==='cbs sport golazo network'||name==='cbs sport galazo network')name='cbs sport golazo';
   if(name==='altitude')name='altitude sport';
   if(name==='rogers sportsnet one')name='sportsnet one';

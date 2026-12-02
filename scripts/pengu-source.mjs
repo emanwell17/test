@@ -13,7 +13,7 @@ export function penguReference(value){try{const u=new URL(value);if(u.origin!=='
 export function penguMediaUrl(value){try{const u=new URL(value);return u.origin==='https://pengu.uk'&&!u.username&&!u.password&&!u.hash&&[...u.searchParams.keys()].every(k=>k==='psig')&&u.searchParams.has('psig')&&/^\/hls\/pengutv\/(?:[\w-]+\/index\.m3u8|resource\/[\w-]+\/\d+_\d+\.ts)$/.test(u.pathname)?u.href:null;}catch{return null;}}
 export function penguExpiry(value){try{if(!penguMediaUrl(value))return null;const n=Number(new URL(value).searchParams.get('psig').split('.')[0]);return Number.isFinite(n)&&n>0?n*1000:null;}catch{return null;}}
 export function createPenguCatalog({manifestUrl,dataRoot,fetcher=(...args)=>fetch(...args),now=Date.now}){
- const base=penguManifest(manifestUrl).replace(/\/manifest\.json$/,''),fingerprint=createHash('sha256').update(base+'|sports-v2-copa').digest('hex');
+ const base=penguManifest(manifestUrl).replace(/\/manifest\.json$/,''),fingerprint=createHash('sha256').update(base+'|sports-v3-uk-us').digest('hex');
  const file=join(dataRoot,'pengu-channels.json');let channels=[],savedAt=0,loaded,pending,retryAt=0,saving=Promise.resolve();const searches=new Map(),searchPending=new Map();const budget=[];
  const persist=()=>saving=saving.catch(()=>{}).then(async()=>{await mkdir(dataRoot,{recursive:true});const temp=file+'.'+process.pid+'.tmp';await writeFile(temp,JSON.stringify({fingerprint,savedAt,channels}),{mode:0o600});await rename(temp,file);});
  async function load(){if(!loaded)loaded=(async()=>{try{const d=JSON.parse(await readFile(file,'utf8'));if(d.fingerprint===fingerprint){channels=(d.channels||[]).filter(c=>penguReference(c.url));savedAt=d.savedAt||0;}}catch{}})();await loaded;}
@@ -25,7 +25,7 @@ export function createPenguCatalog({manifestUrl,dataRoot,fetcher=(...args)=>fetc
   if(!name||excludedCodec({name})||/dstv/i.test(name))continue;const url=base+'/stream/tv/'+encodeURIComponent(m.id)+'.json';const id=createHash('sha256').update(url).digest('hex').slice(0,24);entries.set(id,{id,name,url,provider:'PenguPlay'});
  }channels=[...entries.values()];}
  async function catalog({refresh=false}={}){await load();if(now()<retryAt){if(channels.length)return channels;throw Error('Pengu metadata cooling down');}if(channels.length&&(!refresh&&now()-savedAt<86400000||now()-savedAt<30*60000))return channels;
-  if(!pending)pending=(async()=>{for(const text of ['sport','sky','espn','bein','dazn','arena','canal','tsn','tnt','cricket','laliga','movistar','match tv']){for(let skip=0;skip<400;skip+=100){const metas=await query(text,skip);merge(metas);if(metas.length<100)break;}}savedAt=now();await persist();return channels;})().catch(error=>{retryAt=now()+5*60000;throw error;}).finally(()=>pending=null);
+  if(!pending)pending=(async()=>{for(const text of ['usa network','main event','nbc','cbs','fox','sport','sky','espn','bein','dazn','arena','canal','tsn','tnt','cricket','laliga','movistar','match tv']){for(let skip=0;skip<400;skip+=100){const metas=await query(text,skip);merge(metas);if(metas.length<100)break;}}savedAt=now();await persist();return channels;})().catch(error=>{retryAt=now()+5*60000;throw error;}).finally(()=>pending=null);
   if(channels.length&&!refresh){void pending.catch(()=>{});return channels;}return pending;
  }
  catalog.search=async text=>{await load();text=String(text||'').trim().slice(0,100);if(text.length<3)return [];const key=text.toLowerCase();if((searches.get(key)||0)>now())return channels;if(searchPending.has(key))return searchPending.get(key);

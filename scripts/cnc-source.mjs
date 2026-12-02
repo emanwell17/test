@@ -33,13 +33,15 @@ export function cncChannels(metas){
 }
 export function matchingCncChannels(names,channels){
  const normalize=value=>channelIdentity(canonicalCncName(value).replace(/\bARENA\s+(\d+)\s+PREMIUM\b/gi,'ARENA PREMIUM $1').replace(/\s*·\s*(?:LIVE|HD|UHD|FHD)\s*$/i,'').replace(/\s*\[(?:BK|BACKUP)\]/gi,'').replace(/\bBACKUP\b/gi,''));
- const selected=new Map();
+ const selected=new Map(),groups=[];
  for(const wanted of names){
   const a=normalize(wanted);
   const candidates=channels.filter(entry=>a.name&&normalize(entry.name).name===a.name);
   const regions=new Set(candidates.map(entry=>normalize(entry.name).region));
-  for(const entry of candidates){const b=normalize(entry.name);if((a.region&&a.region===b.region)||(!a.region&&regions.size===1))selected.set(entry.id,entry);}
+  groups.push(candidates.filter(entry=>{const b=normalize(entry.name);return (a.region&&a.region===b.region)||(!a.region&&regions.size===1);}));
  }
+ // Keep distinct broadcasters ahead of multiple variants of one feed.
+ for(let i=0;groups.some(group=>group[i]);i++)for(const group of groups)if(group[i])selected.set(group[i].id,group[i]);
  return [...selected.values()];
 }
 export function createCncCatalog({manifestUrl,dataRoot,fetcher=fetch,now=Date.now,provider=process.env.PLAYBACK_PROVIDER==='easyplay'?'EasyPlayLiveTV':'ClownIPTV'}){
