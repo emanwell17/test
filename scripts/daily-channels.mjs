@@ -42,9 +42,9 @@ async function load(){
    for(const record of Object.values(database.matches)){record.channels=(record.channels||[]).filter(channel=>provider!=='flixnest'?cncMediaUrl(channel.url):flixChannelUrl(channel.url));record.preparedDay='';}
    database.sourceProvider=provider;database.completedSports=[];
   }
-  if(provider!=='flixnest'&&database.matchingPolicy!=='daddy-only-v2-uk-us'){
+  if(provider!=='flixnest'&&database.matchingPolicy!=='daddy-only-v3-english'){
    for(const record of Object.values(database.matches)){record.channels=[];record.match=null;record.preparedDay='';record.checkedAt=0;}
-   database.completedSports=[];database.matchingPolicy='daddy-only-v2-uk-us';
+   database.completedSports=[];database.matchingPolicy='daddy-only-v3-english';
   }
   return database;
  })();
@@ -285,7 +285,8 @@ async function cncDailyChannels(fixture,{background=false}={}){
   const channels=await configuredChannels(fixture,prepared.channels.filter(c=>cncMediaUrl(c.url)));
   if(channels.length){Object.assign(saved,{fixture,channels,match:prepared.match,checkedAt:Date.now(),preparedDay:day()});void save().catch(()=>{});return reply(saved);}
  }
- const fresh=valid&&(saved.channels.length?(saved.preparedDay===day()||saved.checkedAt>Date.now()-5*60000):saved.checkedAt>Date.now()-5*60000);
+ const indexGrew=valid&&saved.missingPriority&&cncCatalog?.revision&&cncCatalog.revision()>(saved.catalogSize||0);
+ const fresh=valid&&!indexGrew&&(saved.channels.length?(!saved.missingPriority&&saved.preparedDay===day()||saved.checkedAt>Date.now()-5*60000):saved.checkedAt>Date.now()-5*60000);
  if(fresh)return reply(saved);
  if(!cncDiscoveries.has(key)){
   const job=discoverCncChannels(fixture).finally(()=>cncDiscoveries.delete(key));
@@ -308,8 +309,8 @@ async function discoverCncChannels(fixture){
  const event=matchDaddyEvent(source.events,fixture);
  const names=prioritizeChannels((event?.channels||[]).map(c=>({name:c.name}))).map(c=>c.name);
  const missing=names.filter(name=>!matchingCncChannels([name],all).length);
- const queries=[...new Set(missing.map(broadcasterQuery).filter(Boolean))].slice(0,12);
- for(let offset=0;offset<queries.length;offset+=3)await Promise.all(queries.slice(offset,offset+3).map(query=>cncCatalog.search(query).catch(()=>[])));
+ const queries=[...new Map(missing.map(name=>[broadcasterQuery(name),{text:broadcasterQuery(name),priority:/^(?:us|uk|nz|au|ie|ca)$/.test(channelIdentity(name).region)}])).values()].filter(query=>query.text).slice(0,12);
+ for(let offset=0;offset<queries.length;offset+=3)await Promise.all(queries.slice(offset,offset+3).map(query=>cncCatalog.search(query.text,{priority:query.priority}).catch(()=>[])));
  all=await cncCatalog();index=playlistIndex(all);
  const prepared=prepareFixture(fixture,source.events,index,{eventFallback:false});
  const channels=new Map(matchingCncChannels(names,all).map(channel=>[channel.id,streamTier(channel)]));
@@ -318,7 +319,8 @@ async function discoverCncChannels(fixture){
  const chosen=selected.slice(0,8);for(const channel of selected)if(channel.locked&&!chosen.some(c=>c.id===channel.id))chosen.push(channel);
  const previous=database.matches[key];
  if(!chosen.length&&!source.scheduleAvailable&&previous?.playbackProvider==='cnc'&&previous.channels.length){previous.checkedAt=Date.now();return {key,channels:previous.channels.map(({url,...c})=>c),match:previous.match,complete:true};}
- const record={fixture,channels:chosen,match:prepared.match,playbackProvider:'cnc',checkedAt:Date.now(),preparedDay:day()};
+ const missingPriority=names.some(name=>/^(?:us|uk|nz|au|ie|ca)$/.test(channelIdentity(name).region)&&!matchingCncChannels([name],all).length);
+ const record={fixture,channels:chosen,match:prepared.match,playbackProvider:'cnc',checkedAt:Date.now(),preparedDay:day(),missingPriority,catalogSize:all.length};
  database.matches[key]=record;void save().catch(()=>{});
  return {key,channels:chosen.map(({url,...channel})=>channel),match:record.match,complete:true,waitingForEvent:!chosen.length&&fixture.start>Date.now()};
 }

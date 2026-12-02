@@ -63,3 +63,15 @@ test('daily metadata seeds US and UK broadcasters before the per-match search bu
  assert(queries.includes('usa network'));assert(queries.includes('main event'));
  }finally{await rm(root,{recursive:true,force:true});}
 });
+
+test('English broadcaster lookups retain reserved metadata capacity after ordinary searches',async()=>{
+ const root=await mkdtemp(join(tmpdir(),'pengu-priority-'));const queries=[];
+ try{
+ const catalog=createPenguCatalog({manifestUrl,dataRoot:root,fetcher:async url=>{const q=decodeURIComponent(url.split('/search=')[1].split('&')[0]);queries.push(q);return Response.json({metas:q==='sky sport 3'?[{id:'pp-live:pengutv~a1_333',name:'NZ: SKY SPORT 3 HD'}]:[]});}});
+ for(let i=0;i<60;i++)await catalog.search('ordinary '+i);
+ assert.equal(queries.length,40);
+ const entries=await catalog.search('sky sport 3',{priority:true});
+ assert.equal(queries.length,41);assert(entries.some(c=>c.name==='NZ: SKY SPORT 3 HD'));
+ await catalog.search('sky sport 3',{priority:true});assert.equal(queries.length,41);
+ }finally{await rm(root,{recursive:true,force:true});}
+});

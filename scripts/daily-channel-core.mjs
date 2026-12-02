@@ -10,7 +10,7 @@ const teamFeedSports = {
   TENNIS:'tennis', CRICKET:'cricket', F1:'motor-sports', MOTOGP:'motor-sports', UFC:'fight', WWE:'fight', BOXING:'fight', GOLF:'golf', DARTS:'darts', BILLIARDS:'billiards',
 };
 export function prioritizeChannels(channels) {
-  const priority = channel => /^(?:us|uk)$/.test(channelIdentity(channel.name).region) ? 0 : 1;
+  const priority = channel => {const region=channelIdentity(channel.name).region;return /^(?:us|uk)$/.test(region)?0:/^(?:nz|au|ie|ca)$/.test(region)?1:2;};
   return [...channels].sort((a,b) => priority(a)-priority(b));
 }
 export function parsePlaylist(text, playlistUrl) {
