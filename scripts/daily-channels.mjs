@@ -50,8 +50,19 @@ async function load(){
  })();
  return loaded;
 }
-let saving=Promise.resolve();
-function save(){saving=saving.catch(()=>{}).then(async()=>{await mkdir(root,{recursive:true});await writeFile(new URL(`current-${process.pid}.tmp`,root),JSON.stringify(database));await rename(new URL(`current-${process.pid}.tmp`,root),new URL('current.json',root));});return saving;}
+let saving,saveRequested=false;
+function save(){
+ saveRequested=true;
+ if(!saving)saving=(async()=>{
+  await mkdir(root,{recursive:true});
+  while(saveRequested){
+   saveRequested=false;await yieldToRequests();
+   await writeFile(new URL(`current-${process.pid}.tmp`,root),JSON.stringify(database));
+   await rename(new URL(`current-${process.pid}.tmp`,root),new URL('current.json',root));
+  }
+ })().finally(()=>{saving=null;});
+ return saving;
+}
 async function loadPlaylist({refresh=false,query=''}={}){
  const manifest=await configuredCncManifest();
  if(manifest){
