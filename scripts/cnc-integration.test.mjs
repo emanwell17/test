@@ -1,6 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {mkdtemp,rm} from 'node:fs/promises';import {tmpdir} from 'node:os';import {join} from 'node:path';
-test('site uses Flix Events for names but only CNC URLs for selected playback',async()=>{
+test('site uses DaddyLive broadcasters only, preserving manual additions and shared selected playback',async()=>{
  process.env.PLAYBACK_PROVIDER='cnc';
  const directory=await mkdtemp(join(tmpdir(),'scorezone-cnc-site-'));
  process.env.SCOREZONE_DATA_DIR=directory;process.env.SCOREZONE_MANAGED_BACKEND='true';process.env.SCOREZONE_VIDEO_MODE='edge';
@@ -12,14 +12,17 @@ test('site uses Flix Events for names but only CNC URLs for selected playback',a
  globalThis.fetch=async(url,options)=>{
   calls.push(String(url));
   if(String(url).includes('/catalog/tv/cnc_ClownIPTV_tv/'))return Response.json({metas:Array.from({length:9},(_,i)=>channel(i+1,`EXYU| ARENA SPORT ${i+1} HD HR`))});
-  if(String(url).includes('/catalog/tv/essential-live-events/'))return Response.json({metas:[{id:'essential:v2:test',name:'Velez - Independiente'}]});
-  if(String(url).includes('/stream/tv/essential'))return Response.json({streams:Array.from({length:8},(_,i)=>({title:`HR: ARENA SPORT ${i+1} HD · LIVE`,url:'https://old-video.must-not-open.test/video.m3u8'}))});
+  if(String(url)==='https://thedaddy.pk/'){
+   const date=new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/London',weekday:'long',day:'numeric',month:'short',year:'numeric'}).format(new Date());
+   const time=new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/London',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(new Date().setUTCHours(12,0,0,0)));
+   return new Response(`<div class="schedule__dayTitle">${date}</div><div class="schedule__catHeader"><div class="card__meta">All Soccer Events ⚽</div></div><div class="schedule__event"><span data-time="${time}"></span><span class="schedule__eventTitle">⚽ Velez Sarsfield vs Independiente</span>${Array.from({length:8},(_,i)=>`<a href="/watch.php?id=${i+1}">Arena Sport ${i+1} Croatia</a>`).join('')}</div>`);
+  }
   if(String(url).endsWith('/api/sessions')){assert.equal(JSON.parse(options.body).url,'https://sxcce.dpdns.org/live/1.m3u8');return Response.json({path:'/hls/cnc-ticket/index.m3u8',expiresAt:Date.now()+600000});}
   throw Error('Unexpected network request: '+new URL(url).hostname);
  };
  try{
   const {listDailyChannels,playDailyChannel}=await import('./daily-channels.mjs');
-  const fixture={home:'Velez Sarsfield',away:'Independiente',sport:'football',start:Date.now()};
+  const fixture={home:'Velez Sarsfield',away:'Independiente',sport:'football',start:new Date().setUTCHours(12,0,0,0)};
   const cold=await listDailyChannels(fixture);assert.equal(cold.complete,false);
   let result=cold;
   for(let attempt=0;attempt<100&&!result.complete;attempt++){await new Promise(resolve=>setTimeout(resolve,5));result=await listDailyChannels(fixture);}
@@ -34,6 +37,6 @@ test('site uses Flix Events for names but only CNC URLs for selected playback',a
   assert.equal(response.status,200);
   const updated=await listDailyChannels(fixture);assert.equal(updated.channels.length,9);assert(updated.channels.some(c=>c.id===ninth.id));
   const played=await playDailyChannel(result.key,result.channels[0].id);assert(played.url.includes('/hls/cnc-ticket/'));
-  assert(!calls.some(url=>url.includes('must-not-open')||url.startsWith('https://sxcce.dpdns.org')));
+  assert(!calls.some(url=>url.includes('flixnest')||url.startsWith('https://sxcce.dpdns.org')),'no Flixnest matching or unselected video requests');
  }finally{globalThis.fetch=original;await rm(directory,{recursive:true,force:true});}
 });

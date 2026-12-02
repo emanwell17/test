@@ -144,10 +144,12 @@ export function matchDaddyEvent(events, fixture) {
 }
 const regions = { russia:'ru', ru:'ru', india:'in', in:'in', pakistan:'pk', pk:'pk', bangladesh:'bd', bd:'bd', nz:'nz', za:'za', ae:'ae', sa:'sa', si:'si', ba:'ba', hu:'hu', ireland:'ie', ie:'ie',  austria:'at', at:'at', sr:'rs', slovakia:'sk', sk:'sk', denmark:'dk', dk:'dk', romania:'ro', ro:'ro', netherlands:'nl', nl:'nl', brazil:'br', br:'br', australia:'au', au:'au', switzerland:'ch', ch:'ch', belgium:'be', be:'be', greece:'gr', gr:'gr', uk:'uk', gb:'uk', usa:'us', us:'us', france:'fr', fr:'fr', portugal:'pt', pt:'pt', poland:'pl', pl:'pl', croatia:'hr', hr:'hr', serbia:'rs', rs:'rs', argentina:'ar', ar:'ar', bulgaria:'bg', bg:'bg', turkey:'tr', tr:'tr', spain:'es', es:'es', italy:'it', it:'it', germany:'de', de:'de', canada:'ca', ca:'ca', israel:'il', il:'il', cz:'cz', mena:'mena' };
 export function channelIdentity(value) {
-  value=String(value).normalize('NFKC').replace(/\b(?:russia|ru)\b/gi,'Russia').replace(/\(\s*solo eventos\s*\)/gi,'').replace(/\b(?:full|hdr|low)\b/gi,'');
+  value=String(value).normalize('NFKC').replace(/\b(?:russia|ru)\b/gi,'Russia').replace(/\(\s*solo eventos\s*\)/gi,'').replace(/\b(?:full|hdr|low)\b/gi,'')
+    .replace(/\b(?:NBC\s+)?USA NETWORK(?:\s*(?:\(|\[)?(?:EAST|WEST)(?:\)|\])?)?/gi,'USA NETWORK');
   let name = key(String(value).normalize('NFKC')).replace(/\b(?:fhd|uhd|hd|sd|4k|8k|raw|hevc|h265|1080p|720p|2160p|3840p|50fps|60fps)\b\+?/g, '').replace(/([a-z])(\d)/g, '$1 $2').replace(/\b(?:sports?)\s*(\d+)/g, 'sport $1').replace(/\bsports\b/g, 'sport').replace(/\s+/g, ' ').trim();
   const tokens = name.split(' '), locations = [...new Set(tokens.filter(t => regions[t]).map(t => regions[t]))];
   name = tokens.filter(t => !regions[t]).join(' ');
+  if(/\bUSA NETWORK\b/i.test(value))name=name.replace(/\b(?:east|west)\b/g,'').replace(/\s+/g,' ').trim();
   if(locations.length)name=name.replace(/^en /,'');
   name=name.replace(/^(?:prime|rk|vip|tv) /,'');
   const movistar = name.match(/^(?:m\+ laliga(?: tv)?|movistar laliga(?: tv)?)(?: (\d+))?$/);

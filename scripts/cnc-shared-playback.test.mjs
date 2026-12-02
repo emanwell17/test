@@ -11,15 +11,18 @@ test('shared mode gives viewers server restream tickets and never Worker video s
  globalThis.fetch=async(value,options)=>{
   const url=String(value);
   if(url.includes('/catalog/tv/cnc_ClownIPTV_tv/'))return Response.json({metas:[{id:'cnc:'+Buffer.from('ClownIPTV::'+JSON.stringify({name:'UK| TEST CHANNEL HD',url:'https://sxcce.dpdns.org/live/123.m3u8'})).toString('base64')}]});
-  if(url.includes('/essential-live-events/'))return Response.json({metas:[{id:'essential:v2:test',name:'Test Home - Test Away'}]});
-  if(url.includes('/stream/tv/essential'))return Response.json({streams:[{title:'UK: TEST CHANNEL HD'}]});
+  if(url==='https://thedaddy.pk/'){
+   const date=new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/London',weekday:'long',day:'numeric',month:'short',year:'numeric'}).format(new Date());
+   const time=new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/London',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(new Date().setUTCHours(12,0,0,0)));
+   return new Response(`<div class="schedule__dayTitle">${date}</div><div class="schedule__catHeader"><div class="card__meta">All Soccer Events ⚽</div></div><div class="schedule__event"><span data-time="${time}"></span><span class="schedule__eventTitle">⚽ Test Home vs Test Away</span><a href="/watch.php?id=1">UK: TEST CHANNEL HD</a></div>`);
+  }
   if(url==='http://127.0.0.1:8791/api/sessions'){internal++;assert.equal(JSON.parse(options.body).url,'https://sxcce.dpdns.org/live/123.m3u8');return Response.json({path:'/hls/internal/index.m3u8',expiresAt:Date.now()+600000});}
   if(url==='http://127.0.0.1:8792/api/sessions'){shared++;assert.equal(JSON.parse(options.body).sourceUrl,'https://sxcce.dpdns.org/live/123.m3u8');return Response.json({path:'/restream/shared.ticket/index.m3u8',expiresAt:Date.now()+600000});}
   throw Error('Unexpected host '+new URL(url).hostname);
  };
  try{
   const {listDailyChannels,playDailyChannel}=await import('./daily-channels.mjs');
-  const fixture={home:'Test Home',away:'Test Away',sport:'football',start:Date.now()};
+  const fixture={home:'Test Home',away:'Test Away',sport:'football',start:new Date().setUTCHours(12,0,0,0)};
   let result=await listDailyChannels(fixture);
   for(let i=0;i<100&&!result.complete;i++){await new Promise(resolve=>setTimeout(resolve,5));result=await listDailyChannels(fixture);}
   assert.equal(result.channels.length,1);

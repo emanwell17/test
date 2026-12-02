@@ -42,3 +42,12 @@ test('Strong-only configuration expands to the five verified feeds for the same 
  const urls=providerPlaylistUrls('https://live.flixnest.app/u/fixture.strong/live/playlist.m3u8');
  assert.equal(urls.length,5);assert.deepEqual(urls.map(u=>new URL(u).pathname.split('/')[2]),['fixture.strong','fixture.trex','fixture.dream','fixture.dino','fixture.cloud']);
 });
+
+test('DaddyLive-only mode excludes provider event guesses and supports fight broadcasters',()=>{
+ const fixture={home:'Test Home',away:'Test Away',sport:'fight',start:Date.now()};
+ const entries=[{id:'event',name:'Test Home vs Test Away',url:'https://example.com/event'}, {id:'broadcast',name:'UK: TNT SPORTS 1 HD',url:'https://example.com/channel'}];
+ const index=playlistIndex(entries);
+ assert.equal(prepareFixture(fixture,[],index,{eventFallback:false}).channels.length,0);
+ const events=[{name:'Test Home vs Test Away',sport:'fight',timestamp:fixture.start,channels:[{name:'TNT Sports 1 UK'}]}];
+ assert.deepEqual(prepareFixture(fixture,events,index,{eventFallback:false}).channels.map(c=>c.id),['broadcast']);
+});

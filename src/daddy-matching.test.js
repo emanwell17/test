@@ -11,6 +11,12 @@ test('Copa broadcasters match Pengu Movistar aliases without merging distinct fe
  assert.equal(sameChannel('M+ LALIGA TV 2','ES: MOVISTAR LALIGA 3 SD'),false);
  assert.equal(sameChannel('M+ LALIGA TV','ES: LALIGA TV HYPERMOTION HD'),false);
 });
+test('USA Network regional feed labels match without merging other NBC broadcasters',()=>{
+ assert.equal(sameChannel('USA Network','US: USA NETWORK EAST HD'),true);
+ assert.equal(sameChannel('USA Network','USA: USA NETWORK HD [WEST]'),true);
+ assert.equal(sameChannel('USA Network','US: NBC USA NETWORK (EAST) RAW'),true);
+ assert.equal(sameChannel('USA Network','US: NBC UNIVERSO HD'),false);
+});
 
 test('broadcast team aliases match European fixtures while preserving both teams and date',()=>{
  const start=Date.UTC(2026,10,3,20);
