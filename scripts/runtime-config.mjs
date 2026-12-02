@@ -2,6 +2,7 @@ import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {resolve} from 'node:path';
 import {penguManifest} from './pengu-source.mjs';
+import {stremverseManifest} from './stremverse-source.mjs';
 export const managed=process.env.SCOREZONE_MANAGED_BACKEND==='true';
 export const dataRoot=process.env.SCOREZONE_DATA_DIR?resolve(process.env.SCOREZONE_DATA_DIR):fileURLToPath(new URL('../.local/',import.meta.url));
 export const publicOrigin=managed?new URL(process.env.SCOREZONE_PUBLIC_ORIGIN||'https://testscore.pxxl.pro').origin:'http://192.168.0.164:8792';
@@ -41,6 +42,10 @@ export function playbackRelay(){
 }
 
 export async function configuredCncManifest(){
+ if(process.env.PLAYBACK_PROVIDER==='stremverse'){
+  if(!process.env.STREMVERSE_MANIFEST_URL)throw Error('STREMVERSE_MANIFEST_URL is not configured');
+  return stremverseManifest(process.env.STREMVERSE_MANIFEST_URL);
+ }
  if(process.env.PLAYBACK_PROVIDER==='pengu'){
   if(!process.env.PENGU_MANIFEST_URL)throw Error('PENGU_MANIFEST_URL is not configured');
   return penguManifest(process.env.PENGU_MANIFEST_URL);

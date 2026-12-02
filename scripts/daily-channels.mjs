@@ -3,11 +3,12 @@ import {setImmediate as yieldToRequests} from 'node:timers/promises';
 import {createCncCatalog,cncMediaUrl,matchingCncChannels} from './cnc-source.mjs';
 import {createEasyplayResolver} from './easyplay-source.mjs';
 import {createPenguCatalog,createPenguResolver,penguExpiry} from './pengu-source.mjs';
+import {createStremverseCatalog,createStremverseResolver} from './stremverse-source.mjs';
 import {managed,dataRoot,publicOrigin,sessionApiKey,configuredPlaylistUrl,configuredCncManifest,relayInternalOrigin,restreamInternalOrigin,playbackRelay} from './runtime-config.mjs';
 import {pathToFileURL} from 'node:url';
 import {join,sep} from 'node:path';
 import {createHash} from 'node:crypto';
-import {streamTier,excludedCodec} from '../shared/stream-tier.js';
+import {streamTier,excludedCodec,isFourK} from '../shared/stream-tier.js';
 import {addonFixture} from '../src/addon-fixture.js';
 import {catalogApi} from './catalog-api.mjs';
 import {adminSettings,fixtureDisabled} from './admin-store.mjs';
@@ -37,7 +38,7 @@ async function load(){
     database.version=cacheVersion;
    }
   }catch{database={version:cacheVersion,day:'',matches:{},completedSports:[]};}
-  const provider=await configuredCncManifest()?(process.env.PLAYBACK_PROVIDER==='pengu'?'pengu-v2':process.env.PLAYBACK_PROVIDER==='easyplay'?'easyplay':'cnc'):'flixnest';
+  const provider=await configuredCncManifest()?(process.env.PLAYBACK_PROVIDER==='stremverse'?'stremverse-v1':process.env.PLAYBACK_PROVIDER==='pengu'?'pengu-v2':process.env.PLAYBACK_PROVIDER==='easyplay'?'easyplay':'cnc'):'flixnest';
   if(database.sourceProvider!==provider){
    for(const record of Object.values(database.matches)){record.channels=(record.channels||[]).filter(channel=>provider!=='flixnest'?cncMediaUrl(channel.url):flixChannelUrl(channel.url));record.preparedDay='';}
    database.sourceProvider=provider;database.completedSports=[];
@@ -66,7 +67,7 @@ function save(){
 async function loadPlaylist({refresh=false,query=''}={}){
  const manifest=await configuredCncManifest();
  if(manifest){
-  if(cncManifest!==manifest){cncManifest=manifest;cncCatalog=(process.env.PLAYBACK_PROVIDER==='pengu'?createPenguCatalog:createCncCatalog)({manifestUrl:manifest,dataRoot});}
+  if(cncManifest!==manifest){cncManifest=manifest;cncCatalog=(process.env.PLAYBACK_PROVIDER==='stremverse'?createStremverseCatalog:process.env.PLAYBACK_PROVIDER==='pengu'?createPenguCatalog:createCncCatalog)({manifestUrl:manifest,dataRoot});}
   let entries=await cncCatalog({refresh});
   if(refresh&&query.length>=3&&!entries.some(channel=>channel.name.toLowerCase().includes(query.toLowerCase()))){await cncCatalog.search(query);entries=await cncCatalog();}
   dailyPlaylist={day:day(),index:playlistIndex(entries)};
@@ -234,22 +235,28 @@ export async function adminEventChannels(fixture){
 export async function configuredChannels(fixture,channels,{playlist=adminPlaylist}={}){
  const settings=await adminSettings();
  if(fixtureDisabled(fixture,settings))return [];
- const rules=settings.streams[fixtureIdentity(fixture)]||{};
+ const rules={...(settings.streams[fixtureIdentity(fixture)]||{})};
  const cnc=Boolean(await configuredCncManifest());
  const allowed=channel=>cnc?Boolean(cncMediaUrl(channel.url)):flixChannelUrl(channel.url);
  const entries=new Map(channels.filter(allowed).map(channel=>[channel.id,channel]));
+ const aliases=new Map();let replacements;
  const additions=Object.entries(rules).filter(([id,rule])=>rule.enabled&&!entries.has(id));
  if(additions.length){
   const missing=[];
   for(const [id,rule]of additions){
    const saved=rule.channel;
    if(saved?.id===id&&saved.name&&saved.url&&allowed(saved))entries.set(id,saved);
+   else if(process.env.PLAYBACK_PROVIDER==='stremverse'&&saved?.name){
+    replacements??=await playlist();
+    const replacement=matchingCncChannels([saved.name],replacements).find(channel=>isFourK(channel)===isFourK(saved));
+    if(replacement){entries.set(replacement.id,replacement);aliases.set(id,replacement.id);rules[replacement.id]??=rule;}
+   }
    else missing.push(id);
   }
   if(missing.length){const index=new Map((await playlist()).map(entry=>[entry.id,entry]));for(const id of missing){const entry=index.get(id);if(entry&&allowed(entry))entries.set(id,entry);}}
  }
  const result=[...entries.values()].filter(channel=>rules[channel.id]?.enabled!==false&&!excludedCodec(channel)).map(channel=>streamTier({...channel,...(typeof rules[channel.id]?.locked==='boolean'?{adminLocked:rules[channel.id].locked}:{})}));
- return orderChannels(result,settings.streamOrder?.[fixtureIdentity(fixture)]||[]);
+ return orderChannels(result,(settings.streamOrder?.[fixtureIdentity(fixture)]||[]).map(id=>aliases.get(id)||id));
 }
 export async function listDailyChannels(fixture){
  const settings=await adminSettings();
@@ -338,8 +345,10 @@ async function discoverCncChannels(fixture){
 const resolveSelectedFlixnest=createFlixnestResolver({dataRoot});
 const resolveSelectedEasyplay=createEasyplayResolver();
 const resolveSelectedPengu=createPenguResolver();
+const resolveSelectedStremverse=createStremverseResolver();
 const sourceExpiry=url=>penguExpiry(url)||flixTokenExpiry(url);
 async function resolveSource(stableUrl,reference){
+ if(process.env.PLAYBACK_PROVIDER==='stremverse')return resolveSelectedStremverse(stableUrl,reference);
  if(process.env.PLAYBACK_PROVIDER==='pengu')return resolveSelectedPengu(stableUrl,reference);
  if(process.env.PLAYBACK_PROVIDER==='easyplay')return resolveSelectedEasyplay(stableUrl);
  if(await configuredCncManifest()){if(cncMediaUrl(stableUrl))return stableUrl;throw Error('Channel source changed; refresh the match');}
@@ -348,9 +357,9 @@ async function resolveSource(stableUrl,reference){
 }
 
 const relaySources=new Map();
-async function issueRelaySession(url,expiresAt){
+async function issueRelaySession(url,expiresAt,{local=false}={}){
  const expiry=sourceExpiry(url);if(expiry)expiresAt=Math.min(expiresAt||Infinity,expiry);
- const remote=playbackRelay();
+ const remote=local?null:playbackRelay();
  const key=remote?.apiKey||await sessionApiKey();
  const r=await fetch(`${remote?.origin||relayInternalOrigin}/api/sessions`,{method:'POST',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:JSON.stringify({url,validate:false,...(expiresAt?{expiresAt}:{})}),signal:AbortSignal.timeout(15000),redirect:'error'});
  if(!r.ok)throw Error('Relay unavailable');const ticket=await r.json();
@@ -360,7 +369,7 @@ async function issueRelaySession(url,expiresAt){
 const sharedVideo=()=>!managed||process.env.SCOREZONE_VIDEO_MODE!=='edge';
 const selectedReferences=new Map();
 async function createSession(url,reference){
- if(process.env.PLAYBACK_PROVIDER==='pengu'){selectedReferences.set(reference.id,reference.url);while(selectedReferences.size>1000)selectedReferences.delete(selectedReferences.keys().next().value);}
+ if(['pengu','stremverse'].includes(process.env.PLAYBACK_PROVIDER)){selectedReferences.set(reference.id,reference.url);while(selectedReferences.size>1000)selectedReferences.delete(selectedReferences.keys().next().value);}
  if(managed&&!sharedVideo()){
   const ticket=await issueRelaySession(url);
   relaySources.set(reference.id,url);
@@ -372,6 +381,10 @@ async function createSession(url,reference){
  const r=await fetch(`${relayInternalOrigin}/api/sessions`,{method:'POST',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:JSON.stringify({url,validate:false,...(sourceExpiry(url)?{expiresAt:sourceExpiry(url)}:{})}),signal:AbortSignal.timeout(15000),redirect:'error'});
  if(!r.ok)throw Error('Relay unavailable');const s=await r.json();
  if(!/^\/hls\/[\w-]+\/index\.m3u8$/.test(s.path||'')||!(s.expiresAt>Date.now()))throw Error('Invalid relay session');
+ if(process.env.PLAYBACK_PROVIDER==='stremverse'){
+  relaySources.set(reference.id,url);
+  return {url:`${publicOrigin}${s.path}`,expiresAt:s.expiresAt};
+ }
  await ensureLocalRestream();
  const response=await fetch(`${restreamInternalOrigin}/api/sessions`,{method:'POST',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:JSON.stringify({channelId:reference.id,relayUrl:`${relayInternalOrigin}${s.path}`,relayExpiresAt:s.expiresAt,expiresAt:s.expiresAt,sourceUrl:url}),signal:AbortSignal.timeout(10000)});
  if(!response.ok)throw Error('Restream unavailable');const restream=await response.json();
@@ -380,8 +393,8 @@ async function createSession(url,reference){
 }
 const resolvePlayback=createPlaybackResolver({resolveSource,createSession});
 export function invalidateDailyPlayback(channelId,sourceUrl){
- if(process.env.PLAYBACK_PROVIDER!=='pengu')return;
- const reference=selectedReferences.get(channelId);if(reference)resolveSelectedPengu.invalidate(reference,sourceUrl);
+ if(!['pengu','stremverse'].includes(process.env.PLAYBACK_PROVIDER))return;
+ const reference=selectedReferences.get(channelId);if(reference)(process.env.PLAYBACK_PROVIDER==='stremverse'?resolveSelectedStremverse:resolveSelectedPengu).invalidate(reference,sourceUrl);
  resolvePlayback.invalidate(channelId);
 }
 export async function playDailyChannel(matchKey,channelId,access=null){
@@ -390,10 +403,11 @@ export async function playDailyChannel(matchKey,channelId,access=null){
  if(!reference || excludedCodec(reference))throw Error('Unknown channel');
  if(streamTier(reference).locked && (!access?.premium || access.expiresAt<=Date.now())){const error=Error('Premium required');error.status=403;throw error;}
  let session=await resolvePlayback(reference);
- if(streamTier(reference).locked && managed&&!sharedVideo()){
+ if(streamTier(reference).locked && (process.env.PLAYBACK_PROVIDER==='stremverse'||managed&&!sharedVideo())){
   const source=relaySources.get(reference.id);if(!source)throw Error('Select channel again');
-  const ticket=await issueRelaySession(source,access.expiresAt);
-  session={url:`${playbackRelay()?.origin||publicOrigin}${ticket.path}`,expiresAt:ticket.expiresAt};
+  const local=process.env.PLAYBACK_PROVIDER==='stremverse';
+  const ticket=await issueRelaySession(source,access.expiresAt,{local});
+  session={url:`${local?publicOrigin:playbackRelay()?.origin||publicOrigin}${ticket.path}`,expiresAt:ticket.expiresAt};
  }else if(streamTier(reference).locked){
   const key=await sessionApiKey();
   const r=await fetch(`${restreamInternalOrigin}/api/sessions`,{method:'POST',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:JSON.stringify({channelId:reference.id,expiresAt:Math.min(access.expiresAt,session.expiresAt)}),signal:AbortSignal.timeout(10000)});

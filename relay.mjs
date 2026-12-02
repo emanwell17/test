@@ -25,7 +25,12 @@ export function mediaTarget(value, root = false) {
     const cnc=url.protocol==='https:'&&host==='sxcce.dpdns.org'&&/^\/live\/\d+\.m3u8$/.test(url.pathname)&&!url.search;
     const easyplay=url.origin==='http://85.137.55.250'&&!url.search&&/^\/live\/[^/]+\/[^/]+\/\d+\.m3u8$/.test(url.pathname);
     const pengu=url.origin==='https://pengu.uk'&&/^\/hls\/pengutv\/[\w-]+\/index\.m3u8$/.test(url.pathname)&&url.searchParams.has('psig')&&[...url.searchParams.keys()].every(k=>k==='psig');
-    if(!old&&!cnc&&!easyplay&&!pengu)throw fail('Use a direct IPTV HLS link from the configured provider');
+    const stremverse=url.origin==='https://stremverse1.alwaysdata.net'&&/^\/sv-s\d+\/[a-f0-9]{32}\.m3u8$/.test(url.pathname)&&!url.search;
+    if(!old&&!cnc&&!easyplay&&!pengu&&!stremverse)throw fail('Use a direct IPTV HLS link from the configured provider');
+  } else if(host==='stremverse1.alwaysdata.net'){
+    const asset=/^\/sv-s\d+\/[a-f0-9]{32}\.(?:m3u8|ts|m4s|mp4|key)$/.test(url.pathname)&&!url.search;
+    const segment=/^\/sv-s\d+$/.test(url.pathname)&&url.searchParams.has('s')&&url.searchParams.get('s').length<=16384&&[...url.searchParams.keys()].every(k=>k==='s');
+    if(url.protocol!=='https:'||(!asset&&!segment))throw fail('Media path blocked',502);
   } else if(host==='pengu.uk'){
     if(url.protocol!=='https:'||!url.searchParams.has('psig')||![...url.searchParams.keys()].every(k=>k==='psig')||!/^\/hls\/pengutv\/(?:[\w-]+\/index\.m3u8|resource\/[\w-]+\/\d+_\d+\.ts)$/.test(url.pathname))throw fail('Media path blocked',502);
   } else if(host==='stariptv.me'||/^[a-z0-9]{8}\.fhvpnw\.com$/.test(host)){

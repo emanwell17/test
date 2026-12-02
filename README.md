@@ -6,7 +6,7 @@ This project supplies LiveScore catalogs with addon fallback, daily stored chann
 
 Use Node 22+, build `npm run build`, start `npm start`, and port 3000. FFmpeg is provided by the pinned ffmpeg-static package; the build verifies it. The included Dockerfile installs native FFmpeg as an alternative.
 
-Keep the existing RELAY_SECRET and SESSION_API_KEY. Add IPTV_PLAYLIST_URL as a private server variable containing the original provider playlist URL. Never use a VITE_ variable or put it in Git. SCOREZONE_PUBLIC_ORIGIN defaults to https://testscore.pxxl.pro. ALLOWED_ORIGINS must include https://scorezonetv.live and https://www.scorezonetv.live.
+Keep the existing RELAY_SECRET and SESSION_API_KEY. Add IPTV_PLAYLIST_URL as a private server variable containing the original provider playlist URL. Never use a VITE_ variable or put it in Git. SCOREZONE_PUBLIC_ORIGIN defaults to https://testscore.pxxl.pro. Browser API access is restricted to exactly https://scorezonetv.live; ALLOWED_ORIGINS is ignored. Other origins, including www, and API requests without Origin are rejected. Native media requests without Origin require a ScoreZone Referer plus a valid signed ticket. Root and /healthz remain public for hosting health probes. /api/sessions is internal-only. These checks block normal browser hotlinking, but Origin and Referer can be forged by non-browser clients; they are not server authentication.
 
 `GET /healthz` reports version `catalog-restream-v1`, FFmpeg readiness and whether the playlist variable is configured. The main frontend must only be deployed after this backend is healthy.
 
@@ -15,3 +15,12 @@ Internal ports 8791 and 8792 bind to loopback. Only PORT is exposed publicly. Pu
 Generated media and the daily catalog are under the operating system temporary directory by default. Set SCOREZONE_DATA_DIR to a persistent writable volume if Pxxl provides one. An unavailable configured directory falls back to temporary storage so startup can continue. Without a persistent volume, a restart rebuilds the daily scan. Idle video ingests stop after 60 seconds; inactive output files are cleaned. This initial configuration permits eight simultaneous active channels, each shared by all of its viewers.
 
 The server copies codecs without transcoding. Source/provider account limits still apply. Premium tickets are capped at verified entitlement expiry. Secrets and provider source URLs stay on the backend.
+
+
+### StremVerse playback
+
+Set server-only `PLAYBACK_PROVIDER=stremverse` and `STREMVERSE_MANIFEST_URL` to your configured manifest URL. Keep the manifest private; do not use a VITE-prefixed variable. Deploy backend code supporting this provider before changing the variables.
+
+The match catalog and DaddyLive broadcaster matching stay the same. The daily index imports StremVerse IPTV metadata, and selected dedicated channel entries resolve only when watched. Merged event bundles are excluded. Playback uses the Node cached HLS relay, preserving the provider's original H.264/AAC segments instead of running an FFmpeg ingest. Concurrent requests for the same media URL share downloads and cached bytes within this backend process.
+
+Existing premium checks, entitlement expiry, HEVC/DStv filtering and site-origin restrictions still apply. Saved manual channels are rematched by channel identity, region and 4K tier where an equivalent entry exists; explicit locks and order remain effective. Unmatched legacy entries stay in saved settings for rollback but do not play through the previous provider. Frontend changes are not required for the existing `/hls/` playback URLs.

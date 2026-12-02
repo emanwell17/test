@@ -1,6 +1,7 @@
 import {cncMediaUrl} from './cnc-source.mjs';
 import {easyplayMediaUrl} from './easyplay-source.mjs';
 import {penguMediaUrl} from './pengu-source.mjs';
+import {stremverseMediaUrl} from './stremverse-source.mjs';
 import {dataRoot,managed,relayInternalOrigin,restreamInternalOrigin,restreamPort} from './runtime-config.mjs';
 import {tmpdir} from 'node:os';
 import http from 'node:http';
@@ -9,7 +10,7 @@ import {createHmac,timingSafeEqual} from 'node:crypto';
 import {mkdir,readFile,readdir,unlink,writeFile,stat} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {join,resolve} from 'node:path';
-const restreamSource=value=>{if(penguMediaUrl(value)||easyplayMediaUrl(value)||cncMediaUrl(value))return value;try{const u=new URL(value);return u.origin==='https://vps-65a08dc7.vps.ovh.ca'&&!u.username&&!u.password&&!u.hash&&/^\/(svt|trtv|d4k|dino|cloud)\/hls\/\d+\.m3u8$/.test(u.pathname)?u.href:null;}catch{return null;}};
+const restreamSource=value=>{if(stremverseMediaUrl(value,true)||penguMediaUrl(value)||easyplayMediaUrl(value)||cncMediaUrl(value))return value;try{const u=new URL(value);return u.origin==='https://vps-65a08dc7.vps.ovh.ca'&&!u.username&&!u.password&&!u.hash&&/^\/(svt|trtv|d4k|dino|cloud)\/hls\/\d+\.m3u8$/.test(u.pathname)?u.href:null;}catch{return null;}};
 const ORIGINS=new Set(['https://scorezonetv.live','https://www.scorezonetv.live','https://scorezone.cv','https://scorezonetv.cv','http://192.168.0.164:5173','http://localhost:5173','http://127.0.0.1:5173','http://192.168.0.164:5174','http://localhost:5174','http://127.0.0.1:5174']);
 export async function pruneCompletedSegments(dir,{now=Date.now(),maxAgeMs=120000,maxBytes=64*1024*1024,preservePlaylist=false}={}){
  const advertised=new Set();
