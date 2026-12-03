@@ -24,3 +24,12 @@ Set server-only `PLAYBACK_PROVIDER=stremverse` and `STREMVERSE_MANIFEST_URL` to 
 The match catalog and DaddyLive broadcaster matching stay the same. The daily index imports StremVerse IPTV metadata, and selected dedicated channel entries resolve only when watched. Merged event bundles are excluded. Playback uses the Node cached HLS relay, preserving the provider's original H.264/AAC segments instead of running an FFmpeg ingest. Concurrent requests for the same media URL share downloads and cached bytes within this backend process.
 
 Existing premium checks, entitlement expiry, HEVC/DStv filtering and site-origin restrictions still apply. Saved manual channels are rematched by channel identity, region and 4K tier where an equivalent entry exists; explicit locks and order remain effective. Unmatched legacy entries stay in saved settings for rollback but do not play through the previous provider. Frontend changes are not required for the existing `/hls/` playback URLs.
+
+
+### Supplemental XMLTV guide and playlist
+
+The backend imports `https://iptv.pxxl.pro/epg` and `/playlist` once per 24 hours, coalesces imports and persists the last successful snapshot in SCOREZONE_DATA_DIR. An upstream failure retains the previous snapshot and applies a retry cooldown. No channels are opened during import or match discovery.
+
+Guide matching requires both teams in the title or description and a matching programme interval; highlights and replays are excluded. XMLTV channel IDs join directly to playlist entries, including numbered event slots. These channels supplement DaddyLive and the configured playback provider. Existing manual removal, ordering and Premium rules still apply.
+
+Rebel's continuous MPEG-TS feeds are opened only on selection by the existing bounded shared FFmpeg restream manager, then served as HLS. Each active channel shares one backend ingest; idle feeds stop after 30 seconds. This path requires FFmpeg on the backend, independently of the current provider's original-segment relay. No frontend change or extra environment variable is required.

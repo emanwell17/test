@@ -27,6 +27,8 @@ export function mediaTarget(value, root = false) {
     const pengu=url.origin==='https://pengu.uk'&&/^\/hls\/pengutv\/[\w-]+\/index\.m3u8$/.test(url.pathname)&&url.searchParams.has('psig')&&[...url.searchParams.keys()].every(k=>k==='psig');
     const stremverse=url.origin==='https://stremverse1.alwaysdata.net'&&/^\/sv-s\d+\/[a-f0-9]{32}\.m3u8$/.test(url.pathname)&&!url.search;
     if(!old&&!cnc&&!easyplay&&!pengu&&!stremverse)throw fail('Use a direct IPTV HLS link from the configured provider');
+  } else if(host==='iptv.pxxl.pro'){
+    if(url.protocol!=='https:'||url.search||!/^\/stream\/(?:[a-z0-9-]+\/[a-z0-9-]+|league-[a-z0-9-]+)\.ts$/.test(url.pathname))throw fail('Media path blocked',502);
   } else if(host==='stremverse1.alwaysdata.net'){
     const asset=/^\/sv-s\d+\/[a-f0-9]{32}\.(?:m3u8|ts|m4s|mp4|key)$/.test(url.pathname)&&!url.search;
     const segment=/^\/sv-s\d+$/.test(url.pathname)&&url.searchParams.has('s')&&url.searchParams.get('s').length<=16384&&[...url.searchParams.keys()].every(k=>k==='s');
@@ -73,14 +75,15 @@ async function safeLookup(hostname,options,callback){
  try{const records=await resolvePublicAddresses(hostname);if(options.all)callback(null,records);else callback(null,records[0].address,records[0].family);}catch(error){callback(error);}
 }
 const upstreamAgent=new Agent({connect:{lookup:safeLookup}});
-export async function fetchMedia(value,redirects=0){
+export async function fetchMedia(value,redirects=0,options={}){
  const url=mediaTarget(value);if(redirects>3)throw fail('Too many upstream redirects',502);
  const easyplay=url.hostname==='85.137.55.250'||url.hostname==='stariptv.me'||/^[a-z0-9]{8}\.fhvpnw\.com$/.test(url.hostname)||/^\d+\.(?:c29s|j18m)\.cc$/.test(url.hostname);
- const response=await upstreamFetch(url,{dispatcher:upstreamAgent,redirect:'manual',signal:AbortSignal.timeout(60000),headers:{Accept:'*/*','Accept-Encoding':'identity','User-Agent':easyplay?'VLC/3.0.20 LibVLC/3.0.20':'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'}});
+ const response=await upstreamFetch(url,{dispatcher:upstreamAgent,redirect:'manual',signal:options.signal||AbortSignal.timeout(60000),headers:{Accept:'*/*','Accept-Encoding':'identity','User-Agent':easyplay?'VLC/3.0.20 LibVLC/3.0.20':'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'}});
  if([301,302,303,307,308].includes(response.status)&&response.headers.get('location')){
-  const next=mediaTarget(new URL(response.headers.get('location'),url).href);await response.body?.cancel();return fetchMedia(next.href,redirects+1);
+  const next=mediaTarget(new URL(response.headers.get('location'),url).href);await response.body?.cancel();return fetchMedia(next.href,redirects+1,options);
  }
  if(!response.ok){await response.body?.cancel();throw fail(`Upstream returned HTTP ${response.status}`,response.status>=400&&response.status<600?response.status:502);}
+ if(options.stream)return response;
  const chunks=[];let size=0;
  if(response.body)for await(const chunk of response.body){size+=chunk.length;if(size>32*1024*1024)throw fail('Media object exceeds 32 MiB',502);chunks.push(Buffer.from(chunk));}
  return {url:url.href,body:Buffer.concat(chunks),type:response.headers.get('content-type')||'application/octet-stream'};

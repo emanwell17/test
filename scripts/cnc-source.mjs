@@ -1,3 +1,4 @@
+import {rebelMediaUrl} from './rebel-source.mjs';
 import {createHash} from 'node:crypto';
 import {readFile,writeFile,mkdir,rename} from 'node:fs/promises';
 import {join} from 'node:path';
@@ -7,6 +8,7 @@ import {penguReference} from './pengu-source.mjs';
 import {stremverseReference} from './stremverse-source.mjs';
 
 export function cncMediaUrl(value){
+ if(rebelMediaUrl(value))return value;
  if(process.env.PLAYBACK_PROVIDER==='stremverse')return stremverseReference(value);
  if(process.env.PLAYBACK_PROVIDER==='pengu')return penguReference(value);
  try{const u=new URL(value);if(u.origin==='https://cncverse.dpdns.org'&&!u.username&&!u.password&&!u.search&&!u.hash&&/^\/u\/[a-f0-9]{32}\/stream\/tv\/cnc%3A[A-Za-z0-9%_=-]+\.json$/.test(u.pathname))return u.href;}catch{}

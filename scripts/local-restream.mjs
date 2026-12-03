@@ -1,3 +1,7 @@
+import {rebelMediaUrl} from './rebel-source.mjs';
+import {fetchMedia} from '../relay.mjs';
+import {Readable} from 'node:stream';
+import {pipeline} from 'node:stream/promises';
 import {cncMediaUrl} from './cnc-source.mjs';
 import {easyplayMediaUrl} from './easyplay-source.mjs';
 import {penguMediaUrl} from './pengu-source.mjs';
@@ -10,7 +14,7 @@ import {createHmac,timingSafeEqual} from 'node:crypto';
 import {mkdir,readFile,readdir,unlink,writeFile,stat} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {join,resolve} from 'node:path';
-const restreamSource=value=>{if(stremverseMediaUrl(value,true)||penguMediaUrl(value)||easyplayMediaUrl(value)||cncMediaUrl(value))return value;try{const u=new URL(value);return u.origin==='https://vps-65a08dc7.vps.ovh.ca'&&!u.username&&!u.password&&!u.hash&&/^\/(svt|trtv|d4k|dino|cloud)\/hls\/\d+\.m3u8$/.test(u.pathname)?u.href:null;}catch{return null;}};
+const restreamSource=value=>{if(rebelMediaUrl(value)||stremverseMediaUrl(value,true)||penguMediaUrl(value)||easyplayMediaUrl(value)||cncMediaUrl(value))return value;try{const u=new URL(value);return u.origin==='https://vps-65a08dc7.vps.ovh.ca'&&!u.username&&!u.password&&!u.hash&&/^\/(svt|trtv|d4k|dino|cloud)\/hls\/\d+\.m3u8$/.test(u.pathname)?u.href:null;}catch{return null;}};
 const ORIGINS=new Set(['https://scorezonetv.live','https://www.scorezonetv.live','https://scorezone.cv','https://scorezonetv.cv','http://192.168.0.164:5173','http://localhost:5173','http://127.0.0.1:5173','http://192.168.0.164:5174','http://localhost:5174','http://127.0.0.1:5174']);
 export async function pruneCompletedSegments(dir,{now=Date.now(),maxAgeMs=120000,maxBytes=64*1024*1024,preservePlaylist=false}={}){
  const advertised=new Set();
@@ -49,6 +53,7 @@ export async function startRestreamServer({onInputFailure=()=>{}}={}){
  try{
   const stored=JSON.parse(await readFile(join(root,'inputs.json'),'utf8'));
   for(const [id,config]of Object.entries(stored)){
+   if(rebelMediaUrl(config.sourceUrl)&&/^[a-f0-9]{24}$/.test(id)){configs.set(id,{sourceUrl:config.sourceUrl});continue;}
    const u=new URL(config.relayUrl);
    if(/^[a-f0-9]{24}$/.test(id)&&u.origin===relayInternalOrigin&&/^\/hls\/[\w-]+\/index\.m3u8$/.test(u.pathname)&&!u.search&&!u.hash&&!u.username&&!u.password)configs.set(id,{relayUrl:u.href,...(restreamSource(config.sourceUrl)?{sourceUrl:config.sourceUrl,relayExpiresAt:Number(config.relayExpiresAt)||0}:{})});
   }
@@ -94,7 +99,8 @@ export async function startRestreamServer({onInputFailure=()=>{}}={}){
     let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>8192)throw Error('Request too large');}
     const data=JSON.parse(raw);
     if(!/^[a-f0-9]{24}$/.test(data.channelId||''))throw Error('Invalid channel');
-    if(data.relayUrl){
+    if(rebelMediaUrl(data.sourceUrl)){configs.set(data.channelId,{sourceUrl:data.sourceUrl});await saveInputs();}
+    else if(data.relayUrl){
      const url=new URL(data.relayUrl);
      if(url.origin!==relayInternalOrigin||!/^\/hls\/[\w-]+\/index\.m3u8$/.test(url.pathname)||url.search||url.hash||url.username||url.password)throw Error('Invalid source');
      if(data.sourceUrl&&!restreamSource(data.sourceUrl))throw Error('Invalid source');
@@ -109,6 +115,13 @@ export async function startRestreamServer({onInputFailure=()=>{}}={}){
    if(input){
     if(origin||!['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress))return send(res,403,'Internal input only');
     const config=configs.get(input[1]);if(!config)return send(res,404,'Unavailable');
+    if(rebelMediaUrl(config.sourceUrl)){
+     const controller=new AbortController();res.on('close',()=>controller.abort());
+     const upstream=await fetchMedia(config.sourceUrl,0,{signal:controller.signal,stream:true});
+     if(!upstream.ok){await upstream.body?.cancel();return send(res,502,'Channel unavailable');}
+     res.writeHead(200,{'Content-Type':'video/mp2t','Cache-Control':'no-store'});
+     await pipeline(Readable.fromWeb(upstream.body),res);return;
+    }
     if((cooldowns.get(input[1])||0)>Date.now())return send(res,503,'Provider cooling down',{'Retry-After':'60'});
     // Refresh internal authorization without opening a second video feed.
     if(config.sourceUrl&&!(config.relayExpiresAt>Date.now()+30000)){

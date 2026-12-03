@@ -1,3 +1,4 @@
+import {createRebelSource,guideChannels,rebelMediaUrl} from './rebel-source.mjs';
 import {createFlixnestResolver,flixTokenExpiry} from './flixnest-resolver.mjs';
 import {setImmediate as yieldToRequests} from 'node:timers/promises';
 import {createCncCatalog,cncMediaUrl,matchingCncChannels} from './cnc-source.mjs';
@@ -23,7 +24,8 @@ const root=pathToFileURL(join(dataRoot,'daily-channels')+sep);
 const sports={football:'soccer',basketball:'basketball','american-football':'american-football',hockey:'hockey',baseball:'baseball','motor-sports':'motorsport',fight:'boxing',tennis:'tennis',rugby:'rugby-union',golf:'golf',billiards:'billiards',afl:'afl',darts:'darts',cricket:'cricket',other:'other'};
 const day=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Lagos',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 let loaded, database, preparing, timer, resources, resourcePending;
-const cacheVersion = 20;
+const cacheVersion = 21;
+const loadRebel=createRebelSource({dataRoot});
 let dailyPlaylist, playlistPending,cncCatalog,cncManifest;
 let playlistDiskPending, playlistRetryAt=0;
 export function discoveryHealth(){return {channelEntries:dailyPlaylist?.index?[...dailyPlaylist.index.values()].reduce((n,a)=>n+a.length,0):0,scheduleEvents:resources?.events?.length||0,scheduleAvailable:Boolean(resources?.scheduleAvailable),indexLoading:Boolean(playlistPending),dailyPreparing:Boolean(preparing),activeLookups:cncDiscoveries.size};}
@@ -70,7 +72,8 @@ async function loadPlaylist({refresh=false,query=''}={}){
   if(cncManifest!==manifest){cncManifest=manifest;cncCatalog=(process.env.PLAYBACK_PROVIDER==='stremverse'?createStremverseCatalog:process.env.PLAYBACK_PROVIDER==='pengu'?createPenguCatalog:createCncCatalog)({manifestUrl:manifest,dataRoot});}
   let entries=await cncCatalog({refresh});
   if(refresh&&query.length>=3&&!entries.some(channel=>channel.name.toLowerCase().includes(query.toLowerCase()))){await cncCatalog.search(query);entries=await cncCatalog();}
-  dailyPlaylist={day:day(),index:playlistIndex(entries)};
+  const extra=await loadRebel();
+  dailyPlaylist={day:day(),index:playlistIndex([...entries,...extra.entries])};
   return dailyPlaylist.index;
  }
  const today=day();
@@ -97,11 +100,12 @@ async function loadPlaylist({refresh=false,query=''}={}){
  if(!playlistPending)playlistPending=(async()=>{
   const sources=process.env.FLIXNEST_ALL_PROVIDERS==='true'?providerPlaylistUrls(url):[url];
   const results=await Promise.allSettled(sources.map(async source=>parsePlaylist(await get(source,'text'),source)));
+  const extra=await loadRebel();
   const entries=[...new Map(results.flatMap((result,i)=>result.status==='fulfilled'?result.value:[...(dailyPlaylist?.index.values()||[])].flat().filter(entry=>entry.url.startsWith(sources[i].replace(/playlist\.m3u8$/,'stream/')))).map(entry=>[entry.id,entry])).values()];
   playlistRetryAt=results.some(result=>result.status==='rejected')?Date.now()+30000:0;
   if(results.some(result=>result.status==='rejected'))console.warn('Some IPTV provider playlists could not refresh; retained cached channels where available');
   if(!entries.length)throw Error('IPTV playlist empty');
-  dailyPlaylist={day:results.every(result=>result.status==='fulfilled')?today:'',index:playlistIndex(entries)};
+  dailyPlaylist={day:results.every(result=>result.status==='fulfilled')?today:'',index:playlistIndex([...entries,...extra.entries])};
   try{
    await mkdir(root,{recursive:true});
    const temporary=new URL(`playlist-index-${process.pid}.tmp`,root);
@@ -144,6 +148,7 @@ async function storeFixture(fixture,source){
  if(cncManifest){await cncDailyChannels(fixture,{background:true});await yieldToRequests();return;}
  const key=fixtureKey(fixture);
  const prepared=prepareFixture(fixture,source.events,source.index);
+ prepared.channels=[...new Map([...prepared.channels,...guideChannels(fixture,await loadRebel())].map(c=>[c.id,c])).values()];
  if(!prepared.channels.length&&!source.scheduleAvailable&&database.matches[key]?.channels.length&&(!cncManifest||database.matches[key].channels.every(c=>cncMediaUrl(c.url))))return;
  database.matches[key]={...prepared,preparedDay:day()};
  await yieldToRequests();
@@ -237,7 +242,7 @@ export async function configuredChannels(fixture,channels,{playlist=adminPlaylis
  if(fixtureDisabled(fixture,settings))return [];
  const rules={...(settings.streams[fixtureIdentity(fixture)]||{})};
  const cnc=Boolean(await configuredCncManifest());
- const allowed=channel=>cnc?Boolean(cncMediaUrl(channel.url)):flixChannelUrl(channel.url);
+ const allowed=channel=>Boolean(rebelMediaUrl(channel.url))||(cnc?Boolean(cncMediaUrl(channel.url)):flixChannelUrl(channel.url));
  const entries=new Map(channels.filter(allowed).map(channel=>[channel.id,channel]));
  const aliases=new Map();let replacements;
  const additions=Object.entries(rules).filter(([id,rule])=>rule.enabled&&!entries.has(id));
@@ -264,8 +269,11 @@ export async function listDailyChannels(fixture){
  const result=await automaticDailyChannels(fixture);
  const record=database.matches[result.key];
  if(record)record.fixture={...record.fixture,...fixture};
- const channels=await configuredChannels(fixture,record?.channels||[]);
- if(!record&&channels.length)database.matches[result.key]={fixture,channels:[],match:null};
+ const guide=guideChannels(fixture,await loadRebel());
+ const combined=[...new Map([...(record?.channels||[]),...guide].map(c=>[c.id,c])).values()];
+ const channels=await configuredChannels(fixture,prioritizeChannels(combined));
+ if(record&&guide.length){record.channels=combined;void save().catch(()=>{});}
+ if(!record&&channels.length){database.matches[result.key]={fixture,channels:combined,match:null};void save().catch(()=>{});}
  return {...result,channels:channels.map(({url,...channel})=>channel),...(channels.length?{complete:true,waitingForEvent:false}:{})};
 }
 async function automaticDailyChannels(fixture){
@@ -329,10 +337,11 @@ async function discoverCncChannels(fixture){
  const missing=names.filter(name=>!matchingCncChannels([name],all).length);
  const queries=[...new Map(missing.map(name=>[broadcasterQuery(name),{text:broadcasterQuery(name),priority:/^(?:us|uk|nz|au|ie|ca)$/.test(channelIdentity(name).region)}])).values()].filter(query=>query.text).slice(0,12);
  for(let offset=0;offset<queries.length;offset+=3)await Promise.all(queries.slice(offset,offset+3).map(query=>cncCatalog.search(query.text,{priority:query.priority}).catch(()=>[])));
- all=await cncCatalog();index=playlistIndex(all);
+ all=[...await cncCatalog(),...(await loadRebel()).entries];index=playlistIndex(all);
  const prepared=prepareFixture(fixture,source.events,index,{eventFallback:false});
  const channels=new Map(matchingCncChannels(names,all).map(channel=>[channel.id,streamTier(channel)]));
  for(const channel of prepared.channels.filter(c=>cncMediaUrl(c.url)))if(!channels.has(channel.id))channels.set(channel.id,channel);
+ for(const channel of guideChannels(fixture,await loadRebel()))channels.set(channel.id,channel);
  const selected=prioritizeChannels([...channels.values()]);
  const chosen=selected.slice(0,8);for(const channel of selected)if(channel.locked&&!chosen.some(c=>c.id===channel.id))chosen.push(channel);
  const previous=database.matches[key];
@@ -348,6 +357,7 @@ const resolveSelectedPengu=createPenguResolver();
 const resolveSelectedStremverse=createStremverseResolver();
 const sourceExpiry=url=>penguExpiry(url)||flixTokenExpiry(url);
 async function resolveSource(stableUrl,reference){
+ if(rebelMediaUrl(stableUrl))return stableUrl;
  if(process.env.PLAYBACK_PROVIDER==='stremverse')return resolveSelectedStremverse(stableUrl,reference);
  if(process.env.PLAYBACK_PROVIDER==='pengu')return resolveSelectedPengu(stableUrl,reference);
  if(process.env.PLAYBACK_PROVIDER==='easyplay')return resolveSelectedEasyplay(stableUrl);
@@ -369,6 +379,14 @@ async function issueRelaySession(url,expiresAt,{local=false}={}){
 const sharedVideo=()=>!managed||process.env.SCOREZONE_VIDEO_MODE!=='edge';
 const selectedReferences=new Map();
 async function createSession(url,reference){
+ if(rebelMediaUrl(url)){
+  await ensureLocalRestream();
+  const r=await fetch(`${restreamInternalOrigin}/api/sessions`,{method:'POST',headers:{Authorization:`Bearer ${await sessionApiKey()}`,'Content-Type':'application/json'},body:JSON.stringify({channelId:reference.id,sourceUrl:url}),signal:AbortSignal.timeout(10000)});
+  if(!r.ok)throw Error('Restream unavailable');const ticket=await r.json();
+  if(!/^\/restream\/[\w.-]+\/index\.m3u8$/.test(ticket.path||''))throw Error('Invalid restream reply');
+  return {url:publicOrigin+ticket.path,expiresAt:ticket.expiresAt};
+ }
+
  if(['pengu','stremverse'].includes(process.env.PLAYBACK_PROVIDER)){selectedReferences.set(reference.id,reference.url);while(selectedReferences.size>1000)selectedReferences.delete(selectedReferences.keys().next().value);}
  if(managed&&!sharedVideo()){
   const ticket=await issueRelaySession(url);
@@ -403,7 +421,7 @@ export async function playDailyChannel(matchKey,channelId,access=null){
  if(!reference || excludedCodec(reference))throw Error('Unknown channel');
  if(streamTier(reference).locked && (!access?.premium || access.expiresAt<=Date.now())){const error=Error('Premium required');error.status=403;throw error;}
  let session=await resolvePlayback(reference);
- if(streamTier(reference).locked && (process.env.PLAYBACK_PROVIDER==='stremverse'||managed&&!sharedVideo())){
+ if(streamTier(reference).locked && !rebelMediaUrl(reference.url) && (process.env.PLAYBACK_PROVIDER==='stremverse'||managed&&!sharedVideo())){
   const source=relaySources.get(reference.id);if(!source)throw Error('Select channel again');
   const local=process.env.PLAYBACK_PROVIDER==='stremverse';
   const ticket=await issueRelaySession(source,access.expiresAt,{local});
