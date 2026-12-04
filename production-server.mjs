@@ -20,7 +20,7 @@ const ffmpeg=spawnSync(process.env.FFMPEG_PATH,['-version'],{windowsHide:true,st
 if(!ffmpeg)throw Error('FFmpeg is required for shared restreaming');
 const {relayPort,restreamPort,publicOrigin,localFrontendOrigin,configuredCncManifest}=await import('./scripts/runtime-config.mjs');
 if(!await configuredCncManifest())throw Error('Set CNC_MANIFEST_URL to run Scorezone');
-const [{createRelay,createCncProxyAllocator,readCncProxyEntries,loadCncProxyPool},{startRestreamServer},{startDailyPreparation,listDailyChannels,playDailyChannel,discoveryHealth,invalidateDailyPlayback,listCncTvChannels,playCncTvChannel},{localPremiumAccess},{catalogApi}]=await Promise.all([
+const [{createRelay,createCncProxyAllocator,downloadCncProxyList,readCncProxyEntries,loadCncProxyPool},{startRestreamServer},{startDailyPreparation,listDailyChannels,playDailyChannel,discoveryHealth,invalidateDailyPlayback,listCncTvChannels,playCncTvChannel},{localPremiumAccess},{catalogApi}]=await Promise.all([
  import('./relay.mjs'),import('./scripts/local-restream.mjs'),import('./scripts/daily-channels.mjs'),import('./scripts/local-premium-access.mjs'),import('./scripts/catalog-api.mjs'),
 ]);
 let adminOrigin='';
@@ -31,7 +31,8 @@ if(process.env.ADMIN_ORIGIN){
 }
 const origins=new Set([...SITE_ORIGINS,...(adminOrigin?[adminOrigin]:[])]);
 const proxyFile=process.env.SCOREZONE_CNC_PROXY_FILE;
-const proxyList=process.env.SCOREZONE_CNC_PROXY_LIST;
+const proxyDownloadUrl=process.env.SCOREZONE_CNC_PROXY_DOWNLOAD_URL;
+const proxyList=proxyDownloadUrl?await downloadCncProxyList(proxyDownloadUrl):process.env.SCOREZONE_CNC_PROXY_LIST;
 const proxyIps=readCncProxyEntries(proxyFile,proxyList).map(({host})=>host);
 const cncProxies=loadCncProxyPool(proxyFile,proxyList);
 const allocateCncProxy=cncProxies.length?createCncProxyAllocator(cncProxies.length):undefined;

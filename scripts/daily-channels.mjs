@@ -5,7 +5,7 @@ import {createCncCatalog,cncMediaUrl,matchingCncChannels} from './cnc-source.mjs
 import {createEasyplayResolver} from './easyplay-source.mjs';
 import {createPenguCatalog,createPenguResolver,penguExpiry} from './pengu-source.mjs';
 import {createStremverseCatalog,createStremverseResolver} from './stremverse-source.mjs';
-import {managed,dataRoot,publicOrigin,localFrontendOrigin,sessionApiKey,configuredPlaylistUrl,configuredCncManifest,relayInternalOrigin,restreamInternalOrigin,playbackRelay} from './runtime-config.mjs';
+import {managed,cncProxyConfigured,dataRoot,publicOrigin,localFrontendOrigin,sessionApiKey,configuredPlaylistUrl,configuredCncManifest,relayInternalOrigin,restreamInternalOrigin,playbackRelay} from './runtime-config.mjs';
 import {pathToFileURL} from 'node:url';
 import {join,sep} from 'node:path';
 import {createHash} from 'node:crypto';
@@ -26,7 +26,7 @@ const day=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Lagos',year:'num
 let loaded, database, preparing, timer, resources, resourcePending;
 const cacheVersion = 21;
 const cncOnly=process.env.SCOREZONE_CNC_ONLY==='true';
-const cncDirectRelay=managed&&cncOnly&&Boolean(localFrontendOrigin||process.env.SCOREZONE_CNC_PROXY_FILE||process.env.SCOREZONE_CNC_PROXY_LIST);
+const cncDirectRelay=managed&&cncOnly&&Boolean(localFrontendOrigin||cncProxyConfigured);
 const directCnc=value=>typeof value==='string'&&/^https:\/\/sxcce\.dpdns\.org\/live\/\d+\.m3u8$/.test(value);
 const loadRebel=cncOnly?async()=>({entries:[],guide:[]}):createRebelSource({dataRoot});
 let dailyPlaylist, playlistPending,cncCatalog,cncManifest;
@@ -383,7 +383,7 @@ async function issueRelaySession(url,expiresAt,{local=false}={}){
  return ticket;
 }
 const sharedVideo=()=>!managed||process.env.SCOREZONE_VIDEO_MODE!=='edge'||
- (process.env.PLAYBACK_PROVIDER==='cnc'&&Boolean(process.env.SCOREZONE_CNC_PROXY_FILE||process.env.SCOREZONE_CNC_PROXY_LIST));
+ (process.env.PLAYBACK_PROVIDER==='cnc'&&cncProxyConfigured);
 const selectedReferences=new Map();
 async function createSession(url,reference){
  if(rebelMediaUrl(url)){

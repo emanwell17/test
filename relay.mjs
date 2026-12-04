@@ -107,6 +107,35 @@ export function loadCncProxyPool(file, contents) {
   return readCncProxyEntries(file, contents).map(({uri, token}) => new ProxyAgent({uri, token}));
 }
 
+export async function downloadCncProxyList(value, fetcher = fetch) {
+  let url;
+  try { url = new URL(value); } catch { throw Error('Invalid Webshare proxy download URL'); }
+  if (url.origin !== 'https://proxy.webshare.io' || url.username || url.password || url.hash ||
+      !url.pathname.startsWith('/api/v2/proxy/list/download/')) {
+    throw Error('Use an HTTPS Webshare proxy list download URL');
+  }
+  const maxBytes = 128 * 1024;
+  try {
+    const response = await fetcher(url, {redirect: 'error', signal: AbortSignal.timeout(15000)});
+    if (!response.ok || !response.body) {
+      await response.body?.cancel();
+      throw Error('Webshare response unavailable');
+    }
+    const chunks = [];
+    let size = 0;
+    for await (const chunk of response.body) {
+      size += chunk.length;
+      if (size > maxBytes) throw Error('Webshare list too large');
+      chunks.push(Buffer.from(chunk));
+    }
+    const contents = Buffer.concat(chunks).toString('utf8');
+    if (!contents.trim()) throw Error('Webshare list empty');
+    return contents;
+  } catch {
+    throw Error('Could not download the private Webshare proxy list');
+  }
+}
+
 export async function fetchMedia(value,redirects=0,options={}){
  const target=options.localTestMedia ? localTestMediaTarget : mediaTarget;
  const url=target(value);if(redirects>3)throw fail('Too many upstream redirects',502);

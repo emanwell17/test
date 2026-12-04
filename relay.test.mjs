@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
-import { createRelay, createCncProxyAllocator, mediaTarget, publicAddress, resolvePublicAddresses } from './relay.mjs';
+import { createRelay, createCncProxyAllocator, downloadCncProxyList, readCncProxyEntries, mediaTarget, publicAddress, resolvePublicAddresses } from './relay.mjs';
 const source = 'https://vps-65a08dc7.vps.ovh.ca/svt/hls/324993.m3u8?t=test';
 const apiKey = 'operator-secret-test-abcdefghijklmnopqrstuvwxyz';
 const secret = 'relay-encryption-test-abcdefghijklmnopqrstuvwxyz';
@@ -13,6 +13,18 @@ async function call(handler, path, { method = 'GET', body, headers = {} } = {}) 
   await handler(req, res); return result;
 }
 const session = handler => call(handler, '/api/sessions', { method: 'POST', headers: { authorization: `Bearer ${apiKey}` }, body: { url: source } });
+test('startup can load a Webshare pool from one private download URL', async () => {
+  const url = 'https://proxy.webshare.io/api/v2/proxy/list/download/test-token/-/any/username/direct/-/?plan_id=1';
+  const text = await downloadCncProxyList(url, async (target, options) => {
+    assert.equal(target.href, url);
+    assert.equal(options.redirect, 'error');
+    return new Response('45.38.107.97:80:user:pass\n198.23.243.226:80:user:pass');
+  });
+  assert.deepEqual(readCncProxyEntries(undefined, text).map(({host})=>host), ['45.38.107.97', '198.23.243.226']);
+  await assert.rejects(downloadCncProxyList(url.replace('proxy.webshare.io', 'example.com')), /Webshare proxy list download URL/);
+  await assert.rejects(downloadCncProxyList(url, async () => {throw Error(url);}),
+    error=>error.message==='Could not download the private Webshare proxy list');
+});
 test('production allocates CNC proxies on playback with three active streams per IP', async () => {
   let time = 0;
   const proxies = [{}, {}];

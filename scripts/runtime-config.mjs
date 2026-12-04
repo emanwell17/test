@@ -4,6 +4,7 @@ import {resolve} from 'node:path';
 import {penguManifest} from './pengu-source.mjs';
 import {stremverseManifest} from './stremverse-source.mjs';
 export const managed=process.env.SCOREZONE_MANAGED_BACKEND==='true';
+export const cncProxyConfigured=Boolean(process.env.SCOREZONE_CNC_PROXY_DOWNLOAD_URL||process.env.SCOREZONE_CNC_PROXY_LIST||process.env.SCOREZONE_CNC_PROXY_FILE);
 export const dataRoot=process.env.SCOREZONE_DATA_DIR?resolve(process.env.SCOREZONE_DATA_DIR):fileURLToPath(new URL('../.local/',import.meta.url));
 export const localFrontendOrigin=process.env.SCOREZONE_LOCAL_FRONTEND_ORIGIN||'';
 if(localFrontendOrigin&&!/^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(localFrontendOrigin))throw Error('Local frontend must use a loopback HTTP origin');
