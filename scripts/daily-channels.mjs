@@ -5,7 +5,7 @@ import {createCncCatalog,cncMediaUrl,matchingCncChannels} from './cnc-source.mjs
 import {createEasyplayResolver} from './easyplay-source.mjs';
 import {createPenguCatalog,createPenguResolver,penguExpiry} from './pengu-source.mjs';
 import {createStremverseCatalog,createStremverseResolver} from './stremverse-source.mjs';
-import {managed,dataRoot,publicOrigin,sessionApiKey,configuredPlaylistUrl,configuredCncManifest,relayInternalOrigin,restreamInternalOrigin,playbackRelay} from './runtime-config.mjs';
+import {managed,dataRoot,publicOrigin,localFrontendOrigin,sessionApiKey,configuredPlaylistUrl,configuredCncManifest,relayInternalOrigin,restreamInternalOrigin,playbackRelay} from './runtime-config.mjs';
 import {pathToFileURL} from 'node:url';
 import {join,sep} from 'node:path';
 import {createHash} from 'node:crypto';
@@ -25,7 +25,10 @@ const sports={football:'soccer',basketball:'basketball','american-football':'ame
 const day=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Lagos',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 let loaded, database, preparing, timer, resources, resourcePending;
 const cacheVersion = 21;
-const loadRebel=createRebelSource({dataRoot});
+const cncOnly=process.env.SCOREZONE_CNC_ONLY==='true';
+const cncDirectRelay=managed&&cncOnly&&Boolean(localFrontendOrigin||process.env.SCOREZONE_CNC_PROXY_FILE||process.env.SCOREZONE_CNC_PROXY_LIST);
+const directCnc=value=>typeof value==='string'&&/^https:\/\/sxcce\.dpdns\.org\/live\/\d+\.m3u8$/.test(value);
+const loadRebel=cncOnly?async()=>({entries:[],guide:[]}):createRebelSource({dataRoot});
 let dailyPlaylist, playlistPending,cncCatalog,cncManifest;
 let playlistDiskPending, playlistRetryAt=0;
 export function discoveryHealth(){return {channelEntries:dailyPlaylist?.index?[...dailyPlaylist.index.values()].reduce((n,a)=>n+a.length,0):0,scheduleEvents:resources?.events?.length||0,scheduleAvailable:Boolean(resources?.scheduleAvailable),indexLoading:Boolean(playlistPending),dailyPreparing:Boolean(preparing),activeLookups:cncDiscoveries.size};}
@@ -72,10 +75,12 @@ async function loadPlaylist({refresh=false,query=''}={}){
   if(cncManifest!==manifest){cncManifest=manifest;cncCatalog=(process.env.PLAYBACK_PROVIDER==='stremverse'?createStremverseCatalog:process.env.PLAYBACK_PROVIDER==='pengu'?createPenguCatalog:createCncCatalog)({manifestUrl:manifest,dataRoot});}
   let entries=await cncCatalog({refresh});
   if(refresh&&query.length>=3&&!entries.some(channel=>channel.name.toLowerCase().includes(query.toLowerCase()))){await cncCatalog.search(query);entries=await cncCatalog();}
+  if(cncOnly)entries=entries.filter(channel=>directCnc(channel.url));
   const extra=await loadRebel();
   dailyPlaylist={day:day(),index:playlistIndex([...entries,...extra.entries])};
   return dailyPlaylist.index;
  }
+ if(cncOnly)throw Error('CNCverse manifest is required in CNC-only mode');
  const today=day();
  const url=await configuredPlaylistUrl();
  const fingerprint=createHash('sha256').update(url).digest('hex');
@@ -242,7 +247,7 @@ export async function configuredChannels(fixture,channels,{playlist=adminPlaylis
  if(fixtureDisabled(fixture,settings))return [];
  const rules={...(settings.streams[fixtureIdentity(fixture)]||{})};
  const cnc=Boolean(await configuredCncManifest());
- const allowed=channel=>Boolean(rebelMediaUrl(channel.url))||(cnc?Boolean(cncMediaUrl(channel.url)):flixChannelUrl(channel.url));
+ const allowed=channel=>cncOnly?directCnc(channel.url):Boolean(rebelMediaUrl(channel.url))||(cnc?Boolean(cncMediaUrl(channel.url)):flixChannelUrl(channel.url));
  const entries=new Map(channels.filter(allowed).map(channel=>[channel.id,channel]));
  const aliases=new Map();let replacements;
  const additions=Object.entries(rules).filter(([id,rule])=>rule.enabled&&!entries.has(id));
@@ -357,6 +362,7 @@ const resolveSelectedPengu=createPenguResolver();
 const resolveSelectedStremverse=createStremverseResolver();
 const sourceExpiry=url=>penguExpiry(url)||flixTokenExpiry(url);
 async function resolveSource(stableUrl,reference){
+ if(cncOnly){if(directCnc(stableUrl))return stableUrl;throw Error('A direct CNCverse stream is required');}
  if(rebelMediaUrl(stableUrl))return stableUrl;
  if(process.env.PLAYBACK_PROVIDER==='stremverse')return resolveSelectedStremverse(stableUrl,reference);
  if(process.env.PLAYBACK_PROVIDER==='pengu')return resolveSelectedPengu(stableUrl,reference);
@@ -376,7 +382,8 @@ async function issueRelaySession(url,expiresAt,{local=false}={}){
  if(!/^\/hls\/[\w-]+\/index\.m3u8$/.test(ticket.path||'')||!(ticket.expiresAt>Date.now()))throw Error('Invalid relay session');
  return ticket;
 }
-const sharedVideo=()=>!managed||process.env.SCOREZONE_VIDEO_MODE!=='edge';
+const sharedVideo=()=>!managed||process.env.SCOREZONE_VIDEO_MODE!=='edge'||
+ (process.env.PLAYBACK_PROVIDER==='cnc'&&Boolean(process.env.SCOREZONE_CNC_PROXY_FILE||process.env.SCOREZONE_CNC_PROXY_LIST));
 const selectedReferences=new Map();
 async function createSession(url,reference){
  if(rebelMediaUrl(url)){
@@ -399,7 +406,7 @@ async function createSession(url,reference){
  const r=await fetch(`${relayInternalOrigin}/api/sessions`,{method:'POST',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:JSON.stringify({url,validate:false,...(sourceExpiry(url)?{expiresAt:sourceExpiry(url)}:{})}),signal:AbortSignal.timeout(15000),redirect:'error'});
  if(!r.ok)throw Error('Relay unavailable');const s=await r.json();
  if(!/^\/hls\/[\w-]+\/index\.m3u8$/.test(s.path||'')||!(s.expiresAt>Date.now()))throw Error('Invalid relay session');
- if(process.env.PLAYBACK_PROVIDER==='stremverse'){
+ if(cncDirectRelay||process.env.PLAYBACK_PROVIDER==='stremverse'){
   relaySources.set(reference.id,url);
   return {url:`${publicOrigin}${s.path}`,expiresAt:s.expiresAt};
  }
@@ -410,6 +417,18 @@ async function createSession(url,reference){
  return {url:`${publicOrigin}${restream.path}`,expiresAt:restream.expiresAt};
 }
 const resolvePlayback=createPlaybackResolver({resolveSource,createSession});
+async function cncTvEntries(){
+ const entries=await adminPlaylist();
+ return entries.filter(entry=>directCnc(entry.url)&&!excludedCodec(entry)&&!streamTier(entry).locked);
+}
+export async function listCncTvChannels(){
+ return (await cncTvEntries()).map(({id,name})=>({id,name,provider:'CNCverse'}));
+}
+export async function playCncTvChannel(channelId){
+ const channel=(await cncTvEntries()).find(entry=>entry.id===channelId);
+ if(!channel){const error=Error('CNCverse channel unavailable');error.status=404;throw error;}
+ return resolvePlayback(channel);
+}
 export function invalidateDailyPlayback(channelId,sourceUrl){
  if(!['pengu','stremverse'].includes(process.env.PLAYBACK_PROVIDER))return;
  const reference=selectedReferences.get(channelId);if(reference)(process.env.PLAYBACK_PROVIDER==='stremverse'?resolveSelectedStremverse:resolveSelectedPengu).invalidate(reference,sourceUrl);
@@ -421,9 +440,9 @@ export async function playDailyChannel(matchKey,channelId,access=null){
  if(!reference || excludedCodec(reference))throw Error('Unknown channel');
  if(streamTier(reference).locked && (!access?.premium || access.expiresAt<=Date.now())){const error=Error('Premium required');error.status=403;throw error;}
  let session=await resolvePlayback(reference);
- if(streamTier(reference).locked && !rebelMediaUrl(reference.url) && (process.env.PLAYBACK_PROVIDER==='stremverse'||managed&&!sharedVideo())){
+ if(streamTier(reference).locked && !rebelMediaUrl(reference.url) && (cncDirectRelay||process.env.PLAYBACK_PROVIDER==='stremverse'||managed&&!sharedVideo())){
   const source=relaySources.get(reference.id);if(!source)throw Error('Select channel again');
-  const local=process.env.PLAYBACK_PROVIDER==='stremverse';
+  const local=cncDirectRelay||process.env.PLAYBACK_PROVIDER==='stremverse';
   const ticket=await issueRelaySession(source,access.expiresAt,{local});
   session={url:`${local?publicOrigin:playbackRelay()?.origin||publicOrigin}${ticket.path}`,expiresAt:ticket.expiresAt};
  }else if(streamTier(reference).locked){

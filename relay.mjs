@@ -1,4 +1,5 @@
-import {Agent,fetch as upstreamFetch} from 'undici';
+import {Agent,ProxyAgent,fetch as upstreamFetch} from 'undici';
+import {readFileSync} from 'node:fs';
 import { createCipheriv, createDecipheriv, createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { BlockList, isIP } from 'node:net';
 import { lookup } from 'node:dns/promises';
@@ -39,13 +40,24 @@ export function mediaTarget(value, root = false) {
     if((host==='stariptv.me'?url.protocol!=='https:':!['http:','https:'].includes(url.protocol))||url.search||!/^\/live\/[^/]+\/[^/]+\/\d+\.m3u8$/.test(url.pathname))throw fail('Media path blocked',502);
   } else if(host==='sxcce.dpdns.org'){
     if(url.protocol!=='https:'||!/^\/live\/\d+\.m3u8$/.test(url.pathname)||url.search)throw fail('Media path blocked',502);
-  } else if(/^\d+\.(?:t\d{2}m|c22s|c29s|j18m)\.cc$/.test(host)){
+  } else if(/^\d+\.(?:t\d{2}m|c22s|c29s|j18m|m08vn)\.cc$/.test(host)){
     if(!['http:','https:'].includes(url.protocol)||!/^\/hlsr\/[^/]+\/[^/]+\/[^/]+\/(\d+)\/[^/]+\/\1_\d+\.ts$/.test(url.pathname)||url.search)throw fail('Media path blocked',502);
   } else if (isIP(host)) {
     // These addresses are accepted ONLY from a provider playlist, and are sealed
     // into a server-created token. There is no public URL-fetch endpoint.
     if (!publicAddress(host) || !['http:', 'https:'].includes(url.protocol)) throw fail('Media destination blocked', 502);
   } else if (host !== 'vps-65a08dc7.vps.ovh.ca' || url.protocol !== 'https:') throw fail('Media host blocked: '+host, 502);
+  return url;
+}
+function localTestMediaTarget(value) {
+  let url;
+  try { url = new URL(value); } catch { throw fail('Enter a valid media URL'); }
+  const host = url.hostname.replace(/^\[|\]$/g, '');
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password ||
+      url.hash || host === 'localhost' || host.endsWith('.localhost') ||
+      (isIP(host) && !publicAddress(host))) {
+    throw fail('Use a public HTTP or HTTPS media URL');
+  }
   return url;
 }
 const dnsFallbackCache=new Map();
@@ -75,12 +87,35 @@ async function safeLookup(hostname,options,callback){
  try{const records=await resolvePublicAddresses(hostname);if(options.all)callback(null,records);else callback(null,records[0].address,records[0].family);}catch(error){callback(error);}
 }
 const upstreamAgent=new Agent({connect:{lookup:safeLookup}});
+export function readCncProxyEntries(file, contents) {
+  if (!file && !contents) return [];
+  const lines = (contents || readFileSync(file, 'utf8')).split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  const proxies = new Map();
+  for (const [index, line] of lines.entries()) {
+    const match = /^(\d{1,3}(?:\.\d{1,3}){3}):(\d{1,5}):([^:]+):([^:]+)$/.exec(line);
+    const [, host, port, user, password] = match || [];
+    if (!host || !publicAddress(host) || +port < 1 || +port > 65535 || proxies.has(host)) {
+      throw Error(`Invalid CNC proxy entry on line ${index + 1}`);
+    }
+    proxies.set(host, {host, uri: `http://${host}:${port}`, token: 'Basic ' + Buffer.from(`${user}:${password}`).toString('base64')});
+  }
+  if (!proxies.size) throw Error('CNC proxy pool is empty');
+  return [...proxies.values()];
+}
+
+export function loadCncProxyPool(file, contents) {
+  return readCncProxyEntries(file, contents).map(({uri, token}) => new ProxyAgent({uri, token}));
+}
+
 export async function fetchMedia(value,redirects=0,options={}){
- const url=mediaTarget(value);if(redirects>3)throw fail('Too many upstream redirects',502);
+ const target=options.localTestMedia ? localTestMediaTarget : mediaTarget;
+ const url=target(value);if(redirects>3)throw fail('Too many upstream redirects',502);
  const easyplay=url.hostname==='85.137.55.250'||url.hostname==='stariptv.me'||/^[a-z0-9]{8}\.fhvpnw\.com$/.test(url.hostname)||/^\d+\.(?:c29s|j18m)\.cc$/.test(url.hostname);
- const response=await upstreamFetch(url,{dispatcher:upstreamAgent,redirect:'manual',signal:options.signal||AbortSignal.timeout(60000),headers:{Accept:'*/*','Accept-Encoding':'identity','User-Agent':easyplay?'VLC/3.0.20 LibVLC/3.0.20':'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'}});
+ if(options.dispatcher)await resolvePublicAddresses(url.hostname.replace(/^\[|\]$/g,''));
+ const response=await upstreamFetch(url,{dispatcher:options.dispatcher||upstreamAgent,redirect:'manual',signal:options.signal||AbortSignal.timeout(60000),headers:{Accept:'*/*','Accept-Encoding':'identity','User-Agent':easyplay?'VLC/3.0.20 LibVLC/3.0.20':'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'}});
  if([301,302,303,307,308].includes(response.status)&&response.headers.get('location')){
-  const next=mediaTarget(new URL(response.headers.get('location'),url).href);await response.body?.cancel();return fetchMedia(next.href,redirects+1,options);
+  const location=response.headers.get('location');await response.body?.cancel();
+  const next=target(new URL(location,url).href);return fetchMedia(next.href,redirects+1,options);
  }
  if(!response.ok){await response.body?.cancel();throw fail(`Upstream returned HTTP ${response.status}`,response.status>=400&&response.status<600?response.status:502);}
  if(options.stream)return response;
@@ -89,7 +124,35 @@ export async function fetchMedia(value,redirects=0,options={}){
  return {url:url.href,body:Buffer.concat(chunks),type:response.headers.get('content-type')||'application/octet-stream'};
 }
 
-export function createRelay({ secret, apiKey, allowedOrigins = [], ttlSeconds = 600, cacheBytes = 64 * 1024 * 1024, maxConcurrent=64, prefetchSegments=true, fetcher = fetchMedia, now = Date.now } = {}) {
+export function createCncProxyAllocator(size, {now = Date.now, idleMs = 60000} = {}) {
+  const streams = new Map();
+  const allocate = stream => {
+    const loads = Array(size).fill(0);
+    for (const [key, lease] of streams) {
+      if (!lease.active && lease.expires <= now()) streams.delete(key);
+      else loads[lease.index]++;
+    }
+    let lease = streams.get(stream);
+    if (!lease) {
+      const index = loads.findIndex(count => count < 3);
+      if (index < 0) throw fail('All proxy stream slots are in use', 503);
+      lease = {index, active: 0, expires: 0};
+      streams.set(stream, lease);
+    }
+    lease.active++;
+    return {index: lease.index, release() {
+      lease.active--;
+      lease.expires = now() + idleMs;
+    }};
+  };
+  allocate.activeStreams = () => [...streams.entries()]
+    .filter(([, lease]) => lease.active || lease.expires > now())
+    .map(([stream, lease]) => ({stream, index: lease.index}));
+  return allocate;
+}
+
+export function createRelay({ secret, apiKey, allowedOrigins = [], ttlSeconds = 600, cacheBytes = 64 * 1024 * 1024, maxConcurrent=64, prefetchSegments=true, fetcher = fetchMedia, now = Date.now, cncProxies = loadCncProxyPool(process.env.SCOREZONE_CNC_PROXY_FILE), localTestMedia = false, mediaPrefix = '/hls', allocateCncProxy } = {}) {
+  const target = localTestMedia ? localTestMediaTarget : mediaTarget;
   if (String(secret || '').length < 32 || String(apiKey || '').length < 24 || String(secret).startsWith('replace-with') || String(apiKey).startsWith('replace-with')) throw new Error('Configure RELAY_SECRET (32+ characters) and SESSION_API_KEY (24+ characters)');
   const key = createHash('sha256').update(secret).digest(), cache = new Map(), pending = new Map(), tokens = new Map();
   const expectedKey = createHash('sha256').update(apiKey).digest();
@@ -114,39 +177,52 @@ export function createRelay({ secret, apiKey, allowedOrigins = [], ttlSeconds = 
       return result.expires > now() ? result : null;
     } catch { return null; }
   }
-  const link = payload => `/hls/${seal(payload)}/${payload.playlist ? 'index.m3u8' : 'media.ts'}`;
-  async function get(url) {
-    const cached = cache.get(url);
-    if (cached && cached.until > now()) { cache.delete(url); cache.set(url, cached); return cached; }
-    if (cached) { used -= cached.body.length; cache.delete(url); }
-    if (pending.has(url)) return pending.get(url);
+  const link = payload => `${mediaPrefix}/${seal(payload)}/${payload.playlist ? 'index.m3u8' : 'media.ts'}`;
+  const assignments = new Map();
+  let nextChannel = 0;
+  function cncProxyIndex(url) {
+    if (!cncProxies.length || url.hostname !== 'sxcce.dpdns.org') return undefined;
+    if (!assignments.has(url.href)) {
+      assignments.set(url.href, Math.floor(nextChannel++ / 5) % cncProxies.length);
+      if (assignments.size > 10000) assignments.delete(assignments.keys().next().value);
+    }
+    return assignments.get(url.href);
+  }
+  async function get(url, proxyIndex) {
+    const cacheKey = proxyIndex === undefined ? url : `${proxyIndex}:${url}`;
+    const cached = cache.get(cacheKey);
+    if (cached && cached.until > now()) { cache.delete(cacheKey); cache.set(cacheKey, cached); return cached; }
+    if (cached) { used -= cached.body.length; cache.delete(cacheKey); }
+    if (pending.has(cacheKey)) return pending.get(cacheKey);
     if (active >= maxConcurrent) throw fail('Relay is busy; retry shortly', 503);
     active++;
     const job = (async () => {
-      mediaTarget(url);
-      const result = await fetcher(url);
+      target(url);
+      const dispatcher = cncProxies[proxyIndex];
+      if (proxyIndex !== undefined && !dispatcher) throw fail('CNC playback proxy unavailable', 503);
+      const result = dispatcher ? await fetcher(url, 0, {dispatcher, localTestMedia}) : await fetcher(url);
       if (!Buffer.isBuffer(result.body) || result.body.length > 32 * 1024 * 1024) throw fail('Invalid upstream response', 502);
       const playlist = result.body.subarray(0, 7).toString() === '#EXTM3U';
       if (!playlist && /text\/html|application\/json/i.test(result.type)) throw fail('Upstream returned an error document', 502);
       const entry = { ...result, playlist, until: now() + (playlist ? 2000 : 300000) };
       if (entry.body.length <= cacheBytes) {
         while (used + entry.body.length > cacheBytes && cache.size) { const first = cache.keys().next().value; used -= cache.get(first).body.length; cache.delete(first); }
-        cache.set(url, entry); used += entry.body.length;
+        cache.set(cacheKey, entry); used += entry.body.length;
       }
       return entry;
     })();
-    pending.set(url, job);
+    pending.set(cacheKey, job);
     try { return await job; } catch(error){
       const u=new URL(url);const channel=u.pathname.match(/(?:live\/|\/)(\d+)(?:\.m3u8$|_\d+\.ts$)/)?.[1]||'';
       const reason=/blocked/i.test(error.message)?'blocked':/timed out|timeout/i.test(error.message)?'timeout':'fetch-failed';
       const info={host:u.hostname,channel,status:error.status||502,code:error.code||'',reason,...(/Media host blocked: ([a-z0-9.-]+)/i.test(error.message)?{blockedHost:error.message.match(/Media host blocked: ([a-z0-9.-]+)/i)[1]}:{}),at:new Date().toISOString()};
       recentFailures.delete(u.hostname+':'+channel);recentFailures.set(u.hostname+':'+channel,info);while(recentFailures.size>32)recentFailures.delete(recentFailures.keys().next().value);throw error;
-    } finally { pending.delete(url); active--; }
+    } finally { pending.delete(cacheKey); active--; }
   }
-  function rewrite(text, source, expires) {
+  function rewrite(text, source, expires, proxyIndex, stream) {
     const proxy = value => {
-      const url = mediaTarget(new URL(value, source).href);
-      return link({ url: url.href, expires, playlist: /\.m3u8$/i.test(url.pathname) });
+      const url = target(new URL(value, source).href);
+      return link({ url: url.href, expires, proxyIndex, stream, playlist: /\.m3u8$/i.test(url.pathname) });
     };
     return text.split(/\r?\n/).map(line => {
       if (!line.trim()) return line;
@@ -161,7 +237,32 @@ export function createRelay({ secret, apiKey, allowedOrigins = [], ttlSeconds = 
     res.writeHead(status, { 'Content-Length': bytes.length, 'X-Content-Type-Options': 'nosniff', ...headers });
     res.end(bytes);
   }
-  return async function handle(req, res) {
+  async function createSession(data) {
+    const url = target(data.url, true);
+    if (localTestMedia && (url.origin !== 'https://sxcce.dpdns.org' ||
+        !/^\/live\/\d+\.m3u8$/.test(url.pathname) || url.search)) {
+      throw fail('Paste a direct CNCverse stream URL');
+    }
+    const requestedProxy = data.proxyIndex;
+    const stream = allocateCncProxy && url.hostname === 'sxcce.dpdns.org' ? url.href : undefined;
+    if (stream && requestedProxy !== undefined) throw fail('The backend assigns a proxy at playback');
+    if (!stream && (localTestMedia || requestedProxy !== undefined) &&
+        ((!localTestMedia && url.hostname !== 'sxcce.dpdns.org') ||
+        !Number.isInteger(requestedProxy) || requestedProxy < 0 || requestedProxy >= cncProxies.length)) {
+      throw fail(localTestMedia ? 'Select a configured proxy' : 'Select a configured proxy and a direct CNC HLS link');
+    }
+    const proxyIndex = stream ? undefined : requestedProxy ?? cncProxyIndex(url);
+    const expires = Math.min(now() + Math.max(60, Math.min(3600, Number(ttlSeconds) || 600)) * 1000, Number(data.expiresAt) || Infinity);
+    if (expires <= now()) throw fail('Access has expired', 403);
+    if (!stream && data.validate !== false) {
+      const upstream = await get(url.href, proxyIndex);
+      if (!upstream.playlist) throw fail('Source is not an HLS playlist', 502);
+      rewrite(upstream.body.toString('utf8'), upstream.url || url.href, expires, proxyIndex);
+    }
+    return {path: link({url: url.href, expires, proxyIndex, stream, playlist: true}), expiresAt: expires};
+  }
+  async function handle(req, res) {
+    let lease;
     const route = new URL(req.url, 'http://relay.internal');
     const origin = req.headers.origin;
     const cors = origin && allowedOrigins.includes(origin) ? { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Headers': 'Content-Type, Authorization, Range', 'Access-Control-Allow-Methods': 'GET, HEAD, POST, OPTIONS', 'Access-Control-Expose-Headers': 'Content-Length, Content-Range', Vary: 'Origin' } : {};
@@ -176,29 +277,28 @@ export function createRelay({ secret, apiKey, allowedOrigins = [], ttlSeconds = 
         const chunks = []; let size = 0;
         for await (const chunk of req) { size += chunk.length; if (size > 16384) throw fail('Request too large', 413); chunks.push(chunk); }
         let data; try { data = JSON.parse(Buffer.concat(chunks)); } catch { throw fail('Invalid JSON'); }
-        const url = mediaTarget(data.url, true);
-        const expires = Math.min(now() + Math.max(60, Math.min(3600, Number(ttlSeconds) || 600)) * 1000, Number(data.expiresAt) || Infinity);
-        if (expires <= now()) throw fail('Access has expired', 403);
-        if (data.validate !== false) {
-          const upstream = await get(url.href);
-          if (!upstream.playlist) throw fail('Source is not an HLS playlist', 502);
-          rewrite(upstream.body.toString('utf8'), upstream.url||url.href, expires);
-        }
-        return send(res, 200, JSON.stringify({ path: link({ url: url.href, expires, playlist: true }), expiresAt: expires }), { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+        return send(res, 200, JSON.stringify(await createSession(data)), { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
       }
-      const match = route.pathname.match(/^\/hls\/([\w-]+)\/(?:index\.m3u8|media\.ts)$/);
+      const match = route.pathname.startsWith(mediaPrefix + '/') &&
+        route.pathname.slice(mediaPrefix.length).match(/^\/([\w-]+)\/(?:index\.m3u8|media\.ts)$/);
       if (!match || !['GET','HEAD'].includes(req.method)) return send(res, 404, 'Not found', cors);
       const session = open(match[1]);
       if (!session) return send(res, 401, 'Playback link expired or invalid', { ...cors, 'Cache-Control': 'no-store' });
-      const upstream = await get(mediaTarget(session.url).href);
+      const mediaUrl = target(session.url).href;
+      if (session.stream) {
+        if (req.method === 'HEAD') return send(res, 200, '', { ...cors, 'Cache-Control': 'no-store' });
+        lease = allocateCncProxy(session.stream);
+      }
+      const proxyIndex = lease?.index ?? session.proxyIndex;
+      const upstream = await get(mediaUrl, proxyIndex);
       const playlist = upstream.playlist;
-      let body = playlist ? Buffer.from(rewrite(upstream.body.toString('utf8'), upstream.url||session.url, session.expires)) : upstream.body;
+      let body = playlist ? Buffer.from(rewrite(upstream.body.toString('utf8'), upstream.url||session.url, session.expires, session.proxyIndex, session.stream)) : upstream.body;
       // Warm only segments from a playlist a viewer is actively requesting.
       // Pending downloads are shared with playback; never delay the playlist.
       if (prefetchSegments && playlist && req.method === 'GET' && upstream.body.includes(Buffer.from('#EXTINF:'))) {
         const segments = upstream.body.toString('utf8').split(/\r?\n/).map(line=>line.trim()).filter(line=>line && !line.startsWith('#')).slice(-2);
         for (const segment of segments) {
-          try { void get(mediaTarget(new URL(segment,upstream.url||session.url).href).href).catch(()=>{}); } catch {}
+          try { void get(target(new URL(segment,upstream.url||session.url).href).href, proxyIndex).catch(()=>{}); } catch {}
         }
       }
       const headers = { ...cors, 'Content-Type': playlist ? 'application/vnd.apple.mpegurl' : upstream.type, 'Cache-Control': playlist ? 'no-store' : `private, max-age=${Math.max(0, Math.min(300, Math.floor((session.expires - now()) / 1000)))}` };
@@ -218,6 +318,7 @@ export function createRelay({ secret, apiKey, allowedOrigins = [], ttlSeconds = 
       // No source URLs, signed queries or API secrets in public errors or logs.
       const status = error.status || 502;
       return send(res, status, error.status ? error.message : 'Relay request failed', { ...cors, 'Cache-Control': 'no-store', ...(status === 503 ? { 'Retry-After': '2' } : {}) });
-    }
-  };
+    } finally { lease?.release(); }
+  }
+  return Object.assign(handle, {createSession});
 }

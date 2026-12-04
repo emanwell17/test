@@ -5,8 +5,10 @@ import {penguManifest} from './pengu-source.mjs';
 import {stremverseManifest} from './stremverse-source.mjs';
 export const managed=process.env.SCOREZONE_MANAGED_BACKEND==='true';
 export const dataRoot=process.env.SCOREZONE_DATA_DIR?resolve(process.env.SCOREZONE_DATA_DIR):fileURLToPath(new URL('../.local/',import.meta.url));
-export const publicOrigin=managed?new URL(process.env.SCOREZONE_PUBLIC_ORIGIN||'https://testscore.pxxl.pro').origin:'http://192.168.0.164:8792';
-if(managed&&!publicOrigin.startsWith('https://'))throw Error('Production playback requires HTTPS');
+export const localFrontendOrigin=process.env.SCOREZONE_LOCAL_FRONTEND_ORIGIN||'';
+if(localFrontendOrigin&&!/^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(localFrontendOrigin))throw Error('Local frontend must use a loopback HTTP origin');
+export const publicOrigin=managed?(localFrontendOrigin||new URL(process.env.SCOREZONE_PUBLIC_ORIGIN||'https://testscore.pxxl.pro').origin):'http://192.168.0.164:8792';
+if(managed&&!localFrontendOrigin&&!publicOrigin.startsWith('https://'))throw Error('Production playback requires HTTPS');
 export async function sessionApiKey(){
  if(process.env.SESSION_API_KEY)return process.env.SESSION_API_KEY;
  if(managed)throw Error('Session key is not configured');

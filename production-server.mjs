@@ -1,10 +1,13 @@
 import {SITE_ORIGINS,siteRequestAllowed} from './scripts/site-access.mjs';
 import http from 'node:http';
+import {createHmac} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
 process.env.SCOREZONE_MANAGED_BACKEND='true';
+process.env.SCOREZONE_CNC_ONLY='true';
+process.env.PLAYBACK_PROVIDER='cnc';
 process.env.SCOREZONE_PUBLIC_ORIGIN=process.env.SCOREZONE_PUBLIC_ORIGIN||'https://testscore.pxxl.pro';
 const {prepareDataDirectory}=await import('./scripts/data-directory.mjs');
 const storage=await prepareDataDirectory({preferred:process.env.SCOREZONE_DATA_DIR});
@@ -15,8 +18,9 @@ if(!process.env.FFMPEG_PATH){
 }
 const ffmpeg=spawnSync(process.env.FFMPEG_PATH,['-version'],{windowsHide:true,stdio:'ignore'}).status===0;
 if(!ffmpeg)throw Error('FFmpeg is required for shared restreaming');
-const {relayPort,restreamPort}=await import('./scripts/runtime-config.mjs');
-const [{createRelay},{startRestreamServer},{startDailyPreparation,listDailyChannels,playDailyChannel,discoveryHealth,invalidateDailyPlayback},{localPremiumAccess},{catalogApi}]=await Promise.all([
+const {relayPort,restreamPort,publicOrigin,localFrontendOrigin,configuredCncManifest}=await import('./scripts/runtime-config.mjs');
+if(!await configuredCncManifest())throw Error('Set CNC_MANIFEST_URL to run Scorezone');
+const [{createRelay,createCncProxyAllocator,readCncProxyEntries,loadCncProxyPool},{startRestreamServer},{startDailyPreparation,listDailyChannels,playDailyChannel,discoveryHealth,invalidateDailyPlayback,listCncTvChannels,playCncTvChannel},{localPremiumAccess},{catalogApi}]=await Promise.all([
  import('./relay.mjs'),import('./scripts/local-restream.mjs'),import('./scripts/daily-channels.mjs'),import('./scripts/local-premium-access.mjs'),import('./scripts/catalog-api.mjs'),
 ]);
 let adminOrigin='';
@@ -26,7 +30,21 @@ if(process.env.ADMIN_ORIGIN){
  adminOrigin=configured.origin;
 }
 const origins=new Set([...SITE_ORIGINS,...(adminOrigin?[adminOrigin]:[])]);
-const relay=createRelay({prefetchSegments:false,secret:process.env.RELAY_SECRET,apiKey:process.env.SESSION_API_KEY,allowedOrigins:[...origins],ttlSeconds:600,cacheBytes:Math.max(8,Math.min(256,Number(process.env.CACHE_MAX_MB)||64))*1024*1024});
+const proxyFile=process.env.SCOREZONE_CNC_PROXY_FILE;
+const proxyList=process.env.SCOREZONE_CNC_PROXY_LIST;
+const proxyIps=readCncProxyEntries(proxyFile,proxyList).map(({host})=>host);
+const cncProxies=loadCncProxyPool(proxyFile,proxyList);
+const allocateCncProxy=cncProxies.length?createCncProxyAllocator(cncProxies.length):undefined;
+const relay=createRelay({prefetchSegments:false,secret:process.env.RELAY_SECRET,apiKey:process.env.SESSION_API_KEY,allowedOrigins:[...origins],ttlSeconds:600,cacheBytes:Math.max(8,Math.min(256,Number(process.env.CACHE_MAX_MB)||64))*1024*1024,cncProxies,allocateCncProxy,localTestMedia:Boolean(allocateCncProxy)});
+const proxyRelay=proxyIps.length?createRelay({
+ secret:createHmac('sha256',process.env.RELAY_SECRET).update('scorezone-admin-cnc-playback').digest('hex'),
+ apiKey:process.env.SESSION_API_KEY,allowedOrigins:[...origins],ttlSeconds:3600,
+ prefetchSegments:false,localTestMedia:true,mediaPrefix:'/proxy-hls',cncProxies,allocateCncProxy,
+}):null;
+const cncProxyPicker={ips:proxyIps,async create(url){
+ const {path,expiresAt}=await proxyRelay.createSession({url,validate:false});
+ return {url:new URL(path,publicOrigin).href,expiresAt};
+}};
 const internal=http.createServer((req,res)=>{relay(req,res).catch(()=>{if(!res.headersSent)res.writeHead(502);res.end('Relay unavailable');});});
 await new Promise((resolve,reject)=>{internal.once('error',reject);internal.listen(relayPort,'127.0.0.1',resolve);});
 await startRestreamServer({onInputFailure:invalidateDailyPlayback});
@@ -37,12 +55,19 @@ const send=(res,status,data,cors={})=>{res.writeHead(status,{'Content-Type':'app
 const publicServer=http.createServer(async(req,res)=>{
  const origin=req.headers.origin;const cors=origins.has(origin)?{'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Headers':'Content-Type, Authorization, X-Device-ID, Range','Access-Control-Allow-Methods':'GET, HEAD, POST, OPTIONS',Vary:'Origin'}:{};
  const url=new URL(req.url,'http://backend.internal');
+ if(proxyRelay&&url.pathname.startsWith('/proxy-hls/')&&['GET','HEAD'].includes(req.method)){
+  await proxyRelay(req,res);return;
+ }
  if(!siteRequestAllowed(req.method,url.pathname,req.headers,adminOrigin)){send(res,403,{error:'Site access required'});return;}
  if(req.method==='OPTIONS'){res.writeHead(204,cors);res.end();return;}
  try{
+  if(localFrontendOrigin&&url.pathname==='/api/admin/site/cnc-proxy-activity'&&req.method==='GET'){
+   const streams=allocateCncProxy?.activeStreams()||[];
+   send(res,200,{streams:streams.map(({stream,index})=>({streamId:new URL(stream).pathname.split('/').at(-1)?.split('.')[0],ip:proxyIps[index]}))},cors);return;
+  }
   if(url.pathname==='/api/site-settings'||url.pathname.startsWith('/api/admin/site/')){
    let body='';if(req.method==='POST')for await(const chunk of req){body+=chunk;if(body.length>16000)throw Error('Request too large');}
-   const response=await adminApi(new Request(url,{method:req.method,headers:req.headers,...(req.method==='POST'?{body}:{})}),{playlist:adminPlaylist,listChannels:listDailyChannels,eventChannels:adminEventChannels});
+   const response=await adminApi(new Request(url,{method:req.method,headers:req.headers,...(req.method==='POST'?{body}:{})}),{playlist:adminPlaylist,listChannels:listDailyChannels,eventChannels:adminEventChannels,cncProxyPicker});
    send(res,response.status,await response.json(),cors);return;
   }
   if(url.pathname==='/healthz'){
@@ -66,16 +91,23 @@ const publicServer=http.createServer(async(req,res)=>{
    if(!/^[a-f0-9]{24}$/.test(matchKey||'')||!/^[a-f0-9]{24}$/.test(channelId||'')){send(res,400,{error:'Invalid channel'},cors);return;}
    send(res,200,await playDailyChannel(matchKey,channelId,await localPremiumAccess(req.headers)),cors);return;
   }
+  if(url.pathname==='/api/tv/channels'&&req.method==='GET'){
+   send(res,200,{channels:await listCncTvChannels()},cors);return;
+  }
+  const tvPlayback=url.pathname.match(/^\/api\/tv\/channels\/([a-f0-9]{24})\/playback$/);
+  if(tvPlayback&&req.method==='POST'){
+   send(res,200,await playCncTvChannel(tvPlayback[1]),cors);return;
+  }
   if(req.method==='GET'&&/^\/api\/(?:livescore|addon-catalog)\//.test(url.pathname)){
    const result=await catalogApi(url.pathname,url.searchParams);if(result){send(res,result.status,result.data,cors);return;}
   }
   if(url.pathname==='/api/sessions'||url.pathname.startsWith('/hls/')){await relay(req,res);return;}
   if(url.pathname==='/'&&req.method==='GET'){res.writeHead(200,{'Content-Type':'text/plain','Cache-Control':'no-store'});res.end('ScoreZone catalog and shared restream backend');return;}
   send(res,404,{error:'Not found'},cors);
- }catch(error){send(res,error.status===403?403:502,{error:error.status===403?'Premium required':'Service temporarily unavailable'},cors);}
+ }catch(error){send(res,error.status===403?403:error.status===404?404:502,{error:error.status===403?'Premium required':error.status===404?'Channel unavailable':'Service temporarily unavailable'},cors);}
 });
 publicServer.requestTimeout=90000;publicServer.headersTimeout=15000;
-publicServer.listen(Number(process.env.PORT||3000),'0.0.0.0',()=>console.log('ScoreZone production backend ready'));
+publicServer.listen(Number(process.env.PORT||3000),localFrontendOrigin?'127.0.0.1':'0.0.0.0',()=>console.log('ScoreZone production backend ready'));
 for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>{stopPreparation();internal.close();publicServer.close();});
 
 

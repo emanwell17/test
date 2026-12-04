@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
-import { createRelay, mediaTarget, publicAddress, resolvePublicAddresses } from './relay.mjs';
+import { createRelay, createCncProxyAllocator, mediaTarget, publicAddress, resolvePublicAddresses } from './relay.mjs';
 const source = 'https://vps-65a08dc7.vps.ovh.ca/svt/hls/324993.m3u8?t=test';
 const apiKey = 'operator-secret-test-abcdefghijklmnopqrstuvwxyz';
 const secret = 'relay-encryption-test-abcdefghijklmnopqrstuvwxyz';
@@ -13,12 +13,113 @@ async function call(handler, path, { method = 'GET', body, headers = {} } = {}) 
   await handler(req, res); return result;
 }
 const session = handler => call(handler, '/api/sessions', { method: 'POST', headers: { authorization: `Bearer ${apiKey}` }, body: { url: source } });
+test('production allocates CNC proxies on playback with three active streams per IP', async () => {
+  let time = 0;
+  const proxies = [{}, {}];
+  const requests = [];
+  const handler = createRelay({
+    secret, apiKey, now: () => time, cncProxies: proxies, prefetchSegments: false,
+    allocateCncProxy: createCncProxyAllocator(proxies.length, {now: () => time}),
+    fetcher: async (url, _depth, {dispatcher}) => {
+      requests.push(dispatcher);
+      if (url.endsWith('/4.m3u8')) throw Object.assign(Error('Upstream returned HTTP 429'), {status: 429});
+      return {url, body: Buffer.from('#EXTM3U\n'), type: 'application/vnd.apple.mpegurl'};
+    },
+  });
+  const tickets = await Promise.all(Array.from({length: 7}, async (_, n) => (
+    await handler.createSession({url: `https://sxcce.dpdns.org/live/${n + 1}.m3u8`})
+  ).path));
+  await call(handler, tickets[6], {method: 'HEAD'});
+  assert.equal(requests.length, 0);
+  for (const ticket of tickets.slice(0, 3)) assert.equal((await call(handler, ticket)).status, 200);
+  assert.equal((await call(handler, tickets[3])).status, 429);
+  assert.equal((await call(handler, tickets[3])).status, 429);
+  for (const ticket of tickets.slice(4, 6)) assert.equal((await call(handler, ticket)).status, 200);
+  assert.equal((await call(handler, tickets[6])).status, 503);
+  assert.deepEqual(requests, [...Array(3).fill(proxies[0]), ...Array(4).fill(proxies[1])]);
+  time += 60001;
+  assert.equal((await call(handler, tickets[6])).status, 200);
+  assert.equal(requests.at(-1), proxies[0]);
+});
+test('CNC relay assigns five channels per proxy and keeps their media on that proxy', async () => {
+  const proxies = [{}, {}];
+  const segmentUrl = 'https://1.c22s.cc/hlsr/a/b/c/1/d/1_2.ts';
+  const requests = [];
+  const handler = createRelay({
+    secret, apiKey, cncProxies: proxies, prefetchSegments: false,
+    fetcher: async (url, _depth, {dispatcher}) => {
+      requests.push({url, dispatcher});
+      return url === segmentUrl
+        ? {url, body: Buffer.from([0x47]), type: 'video/mp2t'}
+        : {url, body: Buffer.from(`#EXTM3U\n#EXTINF:4,\n${segmentUrl}\n`), type: 'application/vnd.apple.mpegurl'};
+    },
+  });
+  const tickets = [];
+  for (let channel = 1; channel <= 10; channel++) {
+    const reply = await call(handler, '/api/sessions', {
+      method: 'POST', headers: {authorization: `Bearer ${apiKey}`},
+      body: {url: `https://sxcce.dpdns.org/live/${channel}.m3u8`, validate: false},
+    });
+    assert.equal(reply.status, 200);
+    tickets.push(JSON.parse(reply.body).path);
+  }
+  await Promise.all(tickets.map(async ticket => {
+    const playlist = await call(handler, ticket);
+    const segment = playlist.body.toString().split('\n').find(line => line.startsWith('/hls/'));
+    assert.equal((await call(handler, segment)).status, 200);
+  }));
+  assert.deepEqual(requests.filter(request => request.url !== segmentUrl).map(request => request.dispatcher),
+    [...Array(5).fill(proxies[0]), ...Array(5).fill(proxies[1])]);
+  assert.deepEqual(requests.filter(request => request.url === segmentUrl).map(request => request.dispatcher), proxies);
+  const selected = await call(handler, '/api/sessions', {
+    method: 'POST', headers: {authorization: `Bearer ${apiKey}`},
+    body: {url: 'https://sxcce.dpdns.org/live/1.m3u8', proxyIndex: 1, validate: false},
+  });
+  const playlist = await call(handler, JSON.parse(selected.body).path);
+  assert.equal(playlist.status, 200);
+  assert.equal(requests.at(-1).dispatcher, proxies[1]);
+  const invalid = await call(handler, '/api/sessions', {
+    method: 'POST', headers: {authorization: `Bearer ${apiKey}`},
+    body: {url: 'https://sxcce.dpdns.org/live/1.m3u8', proxyIndex: 2, validate: false},
+  });
+  assert.equal(invalid.status, 400);
+});
 test('site integration creates a session without scanning media and caps it at entitlement expiry', async () => {
   const handler = createRelay({secret,apiKey,now:()=>1000,fetcher:()=>{throw new Error('Must not scan media');}});
   const response = await call(handler,'/api/sessions',{method:'POST',headers:{authorization:`Bearer ${apiKey}`},body:{url:source,validate:false,expiresAt:91000}});
   assert.equal(response.status,200); assert.equal(JSON.parse(response.body).expiresAt,91000);
   const expired = await call(handler,'/api/sessions',{method:'POST',headers:{authorization:`Bearer ${apiKey}`},body:{url:source,validate:false,expiresAt:999}});
   assert.equal(expired.status,403);
+});
+test('local picker accepts only direct CNCverse sources and relays their public CDN segments', async () => {
+  const sourceUrl = 'https://sxcce.dpdns.org/live/123.m3u8';
+  const segmentUrl = 'https://cdn.example.net/video/segment.ts?token=abc';
+  const dispatcher = {};
+  const requests = [];
+  const handler = createRelay({
+    secret, apiKey, cncProxies: [dispatcher], localTestMedia: true, prefetchSegments: false,
+    fetcher: async (url, _depth, options) => {
+      assert.deepEqual(options, {dispatcher, localTestMedia: true});
+      requests.push(url);
+      return url === sourceUrl
+        ? {url, body: Buffer.from(`#EXTM3U\n#EXTINF:4,\n${segmentUrl}\n`), type: 'application/vnd.apple.mpegurl'}
+        : {url, body: Buffer.from([0x47]), type: 'video/mp2t'};
+    },
+  });
+  const open = (url, proxyIndex) => call(handler, '/api/sessions', {
+    method: 'POST', headers: {authorization: `Bearer ${apiKey}`},
+    body: {url, proxyIndex, validate: false},
+  });
+  assert.equal((await open('http://127.0.0.1/playlist', 0)).status, 400);
+  assert.equal((await open('https://media.example.org/live/index.m3u8', 0)).status, 400);
+  assert.equal((await open(sourceUrl + '?other=1', 0)).status, 400);
+  assert.equal((await open(sourceUrl)).status, 400);
+  const ticket = await open(sourceUrl, 0);
+  assert.equal(ticket.status, 200);
+  const playlist = await call(handler, JSON.parse(ticket.body).path);
+  const segment = playlist.body.toString().split('\n').find(line => line.startsWith('/hls/'));
+  assert.equal((await call(handler, segment)).status, 200);
+  assert.deepEqual(requests, [sourceUrl, segmentUrl]);
 });
 test('requires authentication, limits root sources and blocks private network targets', async () => {
   let calls = 0;
@@ -122,8 +223,10 @@ test('DNS fallback handles resolver failures while rejecting private destination
  await assert.rejects(resolvePublicAddresses('sxcce.dpdns.org',{resolver:async()=>[{address:'10.0.0.1',family:4}],fallback:async()=>{throw Error('must not bypass blocked DNS');}}),/blocked/);
 });
 
-test('new CNC c22s CDN is allowed only for provider segment paths',()=>{
- const segment='https://8904163.c22s.cc/hlsr/token/a/b/3071/token/3071_100.ts';
- assert.equal(mediaTarget(segment).hostname,'8904163.c22s.cc');
- for(const bad of [segment.replace('c22s.cc','c22s.cc.evil.test'),segment.replace('/3071_100.ts','/other.ts'),segment+'?redirect=1','https://8904163.c22s.cc/admin'])assert.throws(()=>mediaTarget(bad));
+test('CNC CDN hosts are allowed only for provider segment paths',()=>{
+ for(const host of ['8904163.c22s.cc','8185086.m08vn.cc']){
+  const segment=`https://${host}/hlsr/token/a/b/3071/token/3071_100.ts`;
+  assert.equal(mediaTarget(segment).hostname,host);
+  for(const bad of [segment.replace(host,host+'.evil.test'),segment.replace('/3071_100.ts','/other.ts'),segment+'?redirect=1',`https://${host}/admin`])assert.throws(()=>mediaTarget(bad));
+ }
 });

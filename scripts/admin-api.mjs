@@ -16,7 +16,7 @@ function fixtureFrom(body){
  if(!fixture.home||!sports.has(fixture.sport)||!Number.isSafeInteger(fixture.start)||fixture.start<946684800000||fixture.start>4102444800000)throw Error('Enter a sport, event name and valid start time');
  return fixture;
 }
-export async function adminApi(request,{playlist,listChannels,eventChannels,catalog=catalogApi,leagueDirectory=liveScoreLeagues}){
+export async function adminApi(request,{playlist,listChannels,eventChannels,catalog=catalogApi,leagueDirectory=liveScoreLeagues,cncProxyPicker}){
  const url=new URL(request.url);
  if(url.pathname==='/api/site-settings'&&request.method==='GET')return Response.json(publicSettings(await adminSettings()));
  if(!url.pathname.startsWith('/api/admin/site/'))return null;
@@ -26,6 +26,14 @@ export async function adminApi(request,{playlist,listChannels,eventChannels,cata
  const authentication=await adminAuthentication(supplied,expected);
  if(!authentication)return Response.json({error:'Your admin session expired or the token is invalid. Sign in again.'},{status:401});
  try{
+  if(url.pathname==='/api/admin/site/cnc-proxies'&&request.method==='GET'){
+   return Response.json({ips:cncProxyPicker?.ips||[]});
+  }
+  if(url.pathname==='/api/admin/site/cnc-proxy-playback'&&request.method==='POST'){
+   if(!cncProxyPicker?.ips.length)return Response.json({error:'The backend has no CNC proxies configured'},{status:503});
+   const {url:source}=await request.json();
+   return Response.json(await cncProxyPicker.create(source));
+  }
   if(url.pathname.endsWith('/login')&&request.method==='POST'){
    if(!authentication.master)return Response.json({error:'Enter the admin token to sign in again'},{status:401});
    const body=await request.json();return Response.json(await issueAdminSession(expected,body.remember===true));
