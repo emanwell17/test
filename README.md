@@ -6,7 +6,7 @@ This project supplies LiveScore catalogs with addon fallback, daily stored chann
 
 Use Node 22+, build `npm run build`, start `npm start`, and port 3000. FFmpeg is provided by the pinned ffmpeg-static package; the build verifies it. The included Dockerfile installs native FFmpeg as an alternative.
 
-Keep the existing RELAY_SECRET and SESSION_API_KEY. Set CNC_MANIFEST_URL as a private server variable. The main backend uses CNCverse for both match playback and 24/7 TV. SCOREZONE_PUBLIC_ORIGIN defaults to https://testscore.pxxl.pro. Browser playback follows the Scorezone origin checks in site-access.mjs. Root and /healthz remain public for hosting health probes. /api/sessions is internal-only.
+Keep the existing RELAY_SECRET and SESSION_API_KEY. Set CNC_MANIFEST_URL as a private server variable. Basketball, American Football, Hockey, and Baseball match playback use the IPTV Sports playlist and XMLTV guide at iptv.pxxl.pro. Other match playback and 24/7 TV use CNCverse. SCOREZONE_PUBLIC_ORIGIN defaults to https://testscore.pxxl.pro. Browser playback follows the Scorezone origin checks in site-access.mjs. Root and /healthz remain public for hosting health probes. /api/sessions is internal-only.
 
 `GET /healthz` reports version `catalog-restream-v1`, FFmpeg readiness and whether the playlist variable is configured. The main frontend must only be deployed after this backend is healthy.
 
