@@ -113,6 +113,7 @@ export function createCncCatalog({manifestUrl,dataRoot,fetcher=fetch,now=Date.no
   searchQueue=job;searchPending.set(key,job);return job;
  };
 
+ catalog.revision=()=>snapshot?.channels.length||0;
  return catalog;
 }
 

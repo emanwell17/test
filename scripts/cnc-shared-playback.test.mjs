@@ -29,5 +29,5 @@ test('shared mode gives viewers server restream tickets and never Worker video s
   const viewers=await Promise.all(Array.from({length:100},()=>playDailyChannel(result.key,result.channels[0].id)));
   assert(viewers.every(reply=>reply.url.startsWith('https://testscore.pxxl.pro/restream/')));
   assert.equal(internal,1);assert.equal(shared,1);
- }finally{globalThis.fetch=original;await rm(directory,{recursive:true,force:true});}
+ }finally{globalThis.fetch=original;await rm(directory,{recursive:true,force:true,maxRetries:3});}
 });
