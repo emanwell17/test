@@ -305,6 +305,13 @@ async function automaticDailyChannels(fixture){
  return {key,channels:[],match:null,complete:false};
 }
 const cncDiscoveries=new Map();
+const cncEventSports=new Set(['motor-sports','fight','tennis','rugby','golf','billiards','afl','darts','cricket','other']);
+const cncEventMatchingVersion=1;
+function confirmedCncBroadcasters(fixture){
+ if(fixture.sport!=='motor-sports'||!/^Abu Dhabi Grand Prix(?: Practice [123]| Qualifying)?$/i.test(fixture.home)||
+   Number(fixture.start)<Date.UTC(2026,11,4)||Number(fixture.start)>=Date.UTC(2026,11,7))return [];
+ return ['Sky Sports F1 UK','FOX Sports 506 AU'];
+}
 async function cncDailyChannels(fixture,{background=false}={}){
  await load();const key=fixtureKey(fixture),saved=database.matches[key];
  const valid=saved?.playbackProvider==='cnc';
@@ -312,12 +319,13 @@ async function cncDailyChannels(fixture,{background=false}={}){
  // An empty result can predate a completed metadata import. Rematch the current
  // in-memory inputs before honoring its negative-cache timer; no upstream I/O.
  if(valid&&!saved.channels.length&&dailyPlaylist?.index&&resources?.events?.length){
-  const prepared=prepareFixture(fixture,resources.events,dailyPlaylist.index,{eventFallback:false});
+  const prepared=prepareFixture(fixture,resources.events,dailyPlaylist.index,{eventFallback:false,eventFeeds:cncEventSports.has(fixture.sport)});
   const channels=await configuredChannels(fixture,prepared.channels.filter(c=>cncMediaUrl(c.url)));
   if(channels.length){Object.assign(saved,{fixture,channels,match:prepared.match,checkedAt:Date.now(),preparedDay:day()});void save().catch(()=>{});return reply(saved);}
  }
  const indexGrew=valid&&saved.missingBroadcasters&&cncCatalog?.revision?.()>(saved.catalogSize||0);
  const fresh=valid&&typeof saved.missingBroadcasters==='boolean'&&!indexGrew&&
+  (!cncEventSports.has(fixture.sport)||saved.eventMatchingVersion===cncEventMatchingVersion)&&
   (saved.checkedAt>Date.now()-5*60000||saved.channels.length&&!saved.missingBroadcasters&&saved.preparedDay===day());
  if(fresh)return reply(saved);
  if(!cncDiscoveries.has(key)){
@@ -339,13 +347,18 @@ async function discoverCncChannels(fixture){
  const key=fixtureKey(fixture),source=await inputs();
  let index=source.index,all=[...index.values()].flat();
  const event=matchDaddyEvent(source.events,fixture);
- const names=prioritizeChannels((event?.channels||[]).map(c=>({name:c.name}))).map(c=>c.name);
+ const eventFeeds=cncEventSports.has(fixture.sport);
+ const names=prioritizeChannels([...(event?.channels||[]),...confirmedCncBroadcasters(fixture).map(name=>({name}))]).map(c=>c.name);
  const missing=names.filter(name=>!matchingCncChannels([name],all).length);
  const queries=[...new Map(missing.map(name=>[broadcasterQuery(name),{text:broadcasterQuery(name),priority:/^(?:us|uk|nz|au|ie|ca)$/.test(channelIdentity(name).region)}])).values()].filter(query=>query.text).slice(0,12);
+ if(eventFeeds&&!prepareFixture(fixture,source.events,index,{eventFallback:false,eventFeeds}).channels.length){
+  const query=fixture.eventId?.startsWith('leaf:')?broadcasterQuery(fixture.home):fixture.home.replace(/\s+Grand Prix(?:\s.*)?$/i,'').trim();
+  if(query.length>=3&&!queries.some(item=>item.text.toLowerCase()===query.toLowerCase()))queries.unshift({text:query});
+ }
  for(let offset=0;offset<queries.length;offset+=3)await Promise.all(queries.slice(offset,offset+3).map(query=>cncCatalog.search(query.text,{priority:query.priority}).catch(()=>[])));
  const catalog=await cncCatalog();
  all=[...(cncOnly?catalog.filter(channel=>directCnc(channel.url)):catalog),...(await loadRebel()).entries];index=playlistIndex(all);
- const prepared=prepareFixture(fixture,source.events,index,{eventFallback:false});
+ const prepared=prepareFixture(fixture,source.events,index,{eventFallback:false,eventFeeds});
  const channels=new Map(matchingCncChannels(names,all).map(channel=>[channel.id,streamTier(channel)]));
  for(const channel of prepared.channels.filter(c=>cncMediaUrl(c.url)))if(!channels.has(channel.id))channels.set(channel.id,channel);
  for(const channel of guideChannels(fixture,await loadRebel()))channels.set(channel.id,channel);
@@ -354,7 +367,7 @@ async function discoverCncChannels(fixture){
  const previous=database.matches[key];
  if(!chosen.length&&!source.scheduleAvailable&&previous?.playbackProvider==='cnc'&&previous.channels.length){previous.checkedAt=Date.now();return {key,channels:previous.channels.map(({url,...c})=>c),match:previous.match,complete:true};}
  const missingBroadcasters=names.some(name=>!matchingCncChannels([name],all).length);
- const record={fixture,channels:chosen,match:prepared.match,playbackProvider:'cnc',checkedAt:Date.now(),preparedDay:day(),missingBroadcasters,catalogSize:catalog.length};
+ const record={fixture,channels:chosen,match:prepared.match,playbackProvider:'cnc',checkedAt:Date.now(),preparedDay:day(),missingBroadcasters,catalogSize:catalog.length,eventMatchingVersion:cncEventMatchingVersion};
  database.matches[key]=record;void save().catch(()=>{});
  return {key,channels:chosen.map(({url,...channel})=>channel),match:record.match,complete:true,waitingForEvent:!chosen.length&&fixture.start>Date.now()};
 }

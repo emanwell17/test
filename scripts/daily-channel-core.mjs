@@ -53,7 +53,7 @@ export function playlistIndex(entries) {
   });
   return index;
 }
-export function prepareFixture(fixture, events, index, {eventFallback=true}={}) {
+export function prepareFixture(fixture, events, index, {eventFallback=true,eventFeeds=eventFallback}={}) {
   if (fixture.eventId && !fixture.away) {
     const {name, region} = channelIdentity(fixture.home);
     const wantsFourK = isFourK({name: fixture.home});
@@ -67,14 +67,15 @@ export function prepareFixture(fixture, events, index, {eventFallback=true}={}) 
     }
   }
   const match = fixture.sport === 'fight' && eventFallback ? null : matchDaddyEvent(events, fixture);
-  const byChannel = (match?.channels || []).map(c => (index.get(identity(c.name)) || []).map(entry => ({...entry,daddyChannel:c.name})));
+  const byChannel = (match?.channels || []).filter(c=>channelIdentity(c.name).name)
+    .map(c => (index.get(identity(c.name)) || []).map(entry => ({...entry,daddyChannel:c.name})));
   // Round robin keeps different channels represented before adding variants.
   const refs=[]; const seen=new Set();
   for(let i=0;byChannel.some(group=>group[i]);i++) for(const group of byChannel) {
     const entry=group[i]; if(entry&&!seen.has(entry.id)){seen.add(entry.id);refs.push(entry);}
   }
   {
-    for(const entry of eventFallback?index.eventChannels || []:[])if(matchesIptvEvent(entry.name,fixture)&&!seen.has(entry.id)){
+    for(const entry of eventFeeds?index.eventChannels || []:[])if(matchesIptvEvent(entry.name,fixture)&&!seen.has(entry.id)){
       seen.add(entry.id);refs.push({...entry,...(match?{daddyChannel:match.name}:{}),eventFallback:true});
     }
   }

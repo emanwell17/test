@@ -2,6 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {parsePlaylist,providerPlaylistUrls,playlistIndex,prepareFixture,createPlaybackResolver} from './daily-channel-core.mjs';
 
+test('dedicated CNCverse event feeds match the actual F1 session without a schedule listing',()=>{
+ const fixture={home:'Abu Dhabi Grand Prix Practice 3',away:'',competition:'Formula 1',sport:'motor-sports',start:Date.UTC(2026,11,5,10,30)};
+ const index=playlistIndex([
+  {id:'practice-3',provider:'Clown IPTV',name:'PPV: APPLE TV F1 [Formula 1: Abu Dhabi: Practice 3 (2026-12-05 05:10:00)]'},
+  {id:'practice-2',provider:'Clown IPTV',name:'PPV: APPLE TV F1 [Formula 1: Abu Dhabi: Practice 2 (2026-12-04 07:40:00)]'},
+  {id:'warmup',provider:'Clown IPTV',name:'PPV: APPLE TV F1 [Formula 1: Weekend Warm_Up _ Abu Dhabi Grand Prix (2026-12-05 09:25:00)]'},
+ ]);
+ assert.deepEqual(prepareFixture(fixture,[],index,{eventFallback:false,eventFeeds:true}).channels.map(c=>c.id),['practice-3']);
+ assert.deepEqual(prepareFixture({...fixture,home:'Abu Dhabi Grand Prix'},[],index,{eventFallback:false,eventFeeds:true}).channels,[]);
+});
+
 test('upstream failure invalidates the shared selected session without changing channel identity',async()=>{
  let calls=0;const reference={id:'same-channel',name:'UK: SKY SPORTS',url:'metadata'};
  const resolve=createPlaybackResolver({resolveSource:async(url,channel)=>{assert.equal(url,reference.url);assert.equal(channel,reference);return 'source-'+(++calls);},createSession:async url=>({url,expiresAt:Date.now()+600000})});

@@ -14,6 +14,7 @@ export function matchesSingleEvent(name, fixture) {
     const session=value=>value.match(/\b(free practice|practice|qualifying|sprint|race)\s*(\d)?\b/);
     const a=session(wanted),b=session(actual);
     if(!a&&b&&b[1]!=='race')return false;
+    if(!a&&/\bgrand prix\b/.test(wanted)&&!b&&/\b(?:warm up|preview|highlights|paddock|on board|driver tracker|pit lane|timing channel)\b/.test(actual))return false;
     if(a&&(!b||a[1].replace('free ','')!==b[1].replace('free ','')||(a[2]&&b[2]&&a[2]!==b[2])))return false;
     const tokens=wanted.replace(/formula 1|motogp|moto2|moto3|free practice|practice|qualifying|sprint|race|grand prix|round/g,' ').split(' ').filter(t=>t.length>2&&!/^\d+$/.test(t));
     return tokens.length>0&&tokens.every(token=>actual.split(' ').includes(token));
@@ -74,8 +75,12 @@ const categorySport = value => {
   if (/baseball|mlb/.test(s)) return 'baseball';
   if (/tennis/.test(s)) return 'tennis';
   if (/rugby/.test(s)) return 'rugby';
-  if (/motorsport/.test(s)) return 'motor-sports';
-  if (/boxing|mma|wrestling|combat/.test(s)) return 'fight';
+  if (/motor\s*sports?|formula 1|motogp/.test(s)) return 'motor-sports';
+  if (/boxing|mma|wrestling|combat|ufc|wwe|aew|martial arts/.test(s)) return 'fight';
+  if (/billiards|snooker|\bpool\b/.test(s)) return 'billiards';
+  if (/australian (?:football|rules)|\bafl\b/.test(s)) return 'afl';
+  if (/\bgolf\b/.test(s)) return 'golf';
+  if (/\bdarts\b/.test(s)) return 'darts';
   return s;
 };
 function ukTimestamp(day, time) {
@@ -114,6 +119,7 @@ export function matchDaddyEvent(events, fixture) {
   const found = events.filter(event => {
     if (event.sport !== fixture.sport) return false;
     if(!away)return matchesSingleEvent(event.name,fixture);
+    if(fixture.sport==='fight'&&matchesIptvEvent(event.name,fixture))return true;
     const label = text(event.name).split(/\s*:\s*/).at(-1);
     const sides = label.split(/\s+(?:vs?\.?|versus|@|x)\s+/i).map(team);
     return sides.length === 2 && ((sides[0] === home && sides[1] === away) || (sides[0] === away && sides[1] === home));
