@@ -52,3 +52,31 @@ test('larger configured capacity serves more than eight distinct channels and re
  assert.equal(starts,24);await assert.rejects(manager.get('overflow',{}),/capacity/);
  time=31000;manager.sweep();assert.equal(stops,24);await manager.get('new-channel',{});assert.equal(manager.count(),1);manager.stop();
 });
+import http from 'node:http';
+import {once} from 'node:events';
+import {sendRestreamResponse,streamRestreamInput} from './local-restream.mjs';
+
+async function responseTestServer(fetcher){
+ const server=http.createServer(async(req,res)=>{
+  if(req.url==='/healthz')return sendRestreamResponse(res,200,'healthy');
+  try{await streamRestreamInput(res,'https://iptv.pxxl.pro/stream/gb/test.ts',{fetcher});}
+  catch{sendRestreamResponse(res,502,'Channel unavailable');}
+ });
+ server.listen(0,'127.0.0.1');await once(server,'listening');
+ return {server,url:`http://127.0.0.1:${server.address().port}`,close:async()=>{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}};
+}
+test('upstream failure after video starts closes only that response; backend remains available',async()=>{
+ const app=await responseTestServer(async()=>new Response(new ReadableStream({start(controller){controller.enqueue(new Uint8Array([71,0,0,0]));setTimeout(()=>controller.error(Error('upstream interrupted')),30);}})));
+ try{const response=await fetch(app.url);assert.equal(response.status,200);await assert.rejects(response.arrayBuffer());assert.equal(await (await fetch(app.url+'/healthz')).text(),'healthy');}finally{await app.close();}
+});
+test('client disconnect aborts upstream download without crashing the server',async()=>{
+ let signal,cancelled=false;
+ const app=await responseTestServer(async(_url,_redirects,options)=>{signal=options.signal;return new Response(new ReadableStream({start(controller){controller.enqueue(new Uint8Array([71,0,0,0]));},cancel(){cancelled=true;}}));});
+ try{const controller=new AbortController();const response=await fetch(app.url,{signal:controller.signal});await response.body.getReader().read();controller.abort();for(let i=0;i<30&&!signal.aborted;i++)await new Promise(r=>setTimeout(r,10));assert(signal.aborted);assert(cancelled);assert.equal((await fetch(app.url+'/healthz')).status,200);}finally{await app.close();}
+});
+test('failure before headers returns 502 and sending a second error after headers cannot throw',async()=>{
+ const app=await responseTestServer(async()=>{throw Error('upstream unavailable');});
+ try{assert.equal((await fetch(app.url)).status,502);assert.equal((await fetch(app.url+'/healthz')).status,200);}finally{await app.close();}
+ const server=http.createServer((_req,res)=>{res.writeHead(200);res.write('video');assert.doesNotThrow(()=>sendRestreamResponse(res,502,'error'));});server.listen(0,'127.0.0.1');await once(server,'listening');
+ try{await fetch(`http://127.0.0.1:${server.address().port}`).then(r=>r.text()).catch(()=>{});}finally{server.closeAllConnections();await new Promise(r=>server.close(r));}
+});

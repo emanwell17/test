@@ -43,6 +43,25 @@ export function createFeedManager({start,now=Date.now,idleMs=60000,maxFeeds=8}){
   has(id){return Boolean(feeds.get(id)&&!feeds.get(id).stopped);},
  };
 }
+// A streaming response cannot be replaced with a JSON/text error after headers.
+export function sendRestreamResponse(res,status,body,headers={}){
+ if(res.destroyed||res.writableEnded)return;
+ if(res.headersSent){res.destroy();return;}
+ res.writeHead(status,{'Cache-Control':'no-store',...headers});res.end(body);
+}
+export async function streamRestreamInput(res,url,{fetcher=fetchMedia}={}){
+ const controller=new AbortController();const close=()=>controller.abort();
+ res.once('close',close);
+ try{
+  const upstream=await fetcher(url,0,{signal:controller.signal,stream:true});
+  if(res.destroyed||controller.signal.aborted){await upstream.body?.cancel();return;}
+  if(!upstream.ok){await upstream.body?.cancel();return sendRestreamResponse(res,502,'Channel unavailable');}
+  res.writeHead(200,{'Content-Type':'video/mp2t','Cache-Control':'no-store'});
+  await pipeline(Readable.fromWeb(upstream.body),res);
+ }catch(error){
+  if(!controller.signal.aborted&&!res.destroyed)throw error;
+ }finally{controller.abort();res.removeListener('close',close);}
+}
 export async function startRestreamServer({onInputFailure=()=>{}}={}){
  const secret=process.env.RELAY_SECRET,apiKey=process.env.SESSION_API_KEY;
  if(!secret||!apiKey)throw Error('Restream credentials missing');
@@ -64,7 +83,7 @@ export async function startRestreamServer({onInputFailure=()=>{}}={}){
  const sign=value=>createHmac('sha256',secret).update('restream:'+value).digest('base64url');
  const issue=(id,expiresAt)=>{const body=Buffer.from(JSON.stringify({id,expiresAt})).toString('base64url');return body+'.'+sign(body);};
  const verify=token=>{try{const [body,sig]=token.split('.');if(!equal(sig||'',sign(body)))return null;const d=JSON.parse(Buffer.from(body,'base64url'));return /^[a-f0-9]{24}$/.test(d.id)&&d.expiresAt>Date.now()?d:null;}catch{return null;}};
- const send=(res,status,body,headers={})=>{res.writeHead(status,{'Cache-Control':'no-store',...headers});res.end(body);};
+ const send=sendRestreamResponse;
  const maxFeeds=Math.max(1,Math.min(64,Number(process.env.RESTREAM_MAX_FEEDS)||24));
  const manager=createFeedManager({maxFeeds,idleMs:30000,start:async(id,config,feed)=>{
   const dir=join(root,id);await mkdir(dir,{recursive:true});
@@ -116,11 +135,7 @@ export async function startRestreamServer({onInputFailure=()=>{}}={}){
     if(origin||!['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress))return send(res,403,'Internal input only');
     const config=configs.get(input[1]);if(!config)return send(res,404,'Unavailable');
     if(rebelMediaUrl(config.sourceUrl)){
-     const controller=new AbortController();res.on('close',()=>controller.abort());
-     const upstream=await fetchMedia(config.sourceUrl,0,{signal:controller.signal,stream:true});
-     if(!upstream.ok){await upstream.body?.cancel();return send(res,502,'Channel unavailable');}
-     res.writeHead(200,{'Content-Type':'video/mp2t','Cache-Control':'no-store'});
-     await pipeline(Readable.fromWeb(upstream.body),res);return;
+     await streamRestreamInput(res,config.sourceUrl);return;
     }
     if((cooldowns.get(input[1])||0)>Date.now())return send(res,503,'Provider cooling down',{'Retry-After':'60'});
     // Refresh internal authorization without opening a second video feed.
