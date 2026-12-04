@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-test('shared mode gives viewers server restream tickets and never Worker video sessions',async()=>{
+test('retired shared mode stays on the Pxxl HLS proxy and never opens Worker or shared-video sessions',async()=>{
  process.env.PLAYBACK_PROVIDER='cnc';
  const directory=await mkdtemp(join(tmpdir(),'cnc-shared-'));
  Object.assign(process.env,{SCOREZONE_DATA_DIR:directory,SCOREZONE_MANAGED_BACKEND:'true',SCOREZONE_VIDEO_MODE:'shared',CNC_MANIFEST_URL:'https://cncverse.dpdns.org/u/'+('c'.repeat(32))+'/manifest.json',IPTV_PLAYLIST_URL:'https://live.flixnest.app/u/test.strong/live/playlist.m3u8',SESSION_API_KEY:'test-only',PLAYBACK_RELAY_ORIGIN:'https://scorezone-cache-relay-test.scorezone.workers.dev',PLAYBACK_RELAY_API_KEY:'not-used'});
@@ -27,7 +27,7 @@ test('shared mode gives viewers server restream tickets and never Worker video s
   for(let i=0;i<100&&!result.complete;i++){await new Promise(resolve=>setTimeout(resolve,5));result=await listDailyChannels(fixture);}
   assert.equal(result.channels.length,1);
   const viewers=await Promise.all(Array.from({length:100},()=>playDailyChannel(result.key,result.channels[0].id)));
-  assert(viewers.every(reply=>reply.url.startsWith('https://testscore.pxxl.pro/restream/')));
-  assert.equal(internal,1);assert.equal(shared,1);
+  assert(viewers.every(reply=>reply.url.startsWith('https://testscore.pxxl.pro/hls/')));
+  assert.equal(internal,1);assert.equal(shared,0);
  }finally{globalThis.fetch=original;await rm(directory,{recursive:true,force:true,maxRetries:3});}
 });

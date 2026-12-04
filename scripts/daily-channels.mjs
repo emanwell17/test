@@ -419,8 +419,7 @@ async function issueRelaySession(url,expiresAt,{local=false}={}){
  if(!/^\/hls\/[\w-]+\/index\.m3u8$/.test(ticket.path||'')||!(ticket.expiresAt>Date.now()))throw Error('Invalid relay session');
  return ticket;
 }
-const sharedVideo=()=>!managed||process.env.SCOREZONE_VIDEO_MODE!=='edge'||
- (process.env.PLAYBACK_PROVIDER==='cnc'&&cncProxyConfigured);
+const sharedVideo=()=>false;
 const selectedReferences=new Map();
 async function createSession(url,reference){
  if(rebelMediaUrl(url)){

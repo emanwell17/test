@@ -234,7 +234,7 @@ export function createRelay({ secret, apiKey, allowedOrigins = [], ttlSeconds = 
       const playlist = result.body.subarray(0, 7).toString() === '#EXTM3U';
       if (!playlist && /text\/html|application\/json/i.test(result.type)) throw fail('Upstream returned an error document', 502);
       const entry = { ...result, playlist, until: now() + (playlist ? 2000 : 300000) };
-      if (entry.body.length <= cacheBytes) {
+      if (cacheBytes > 0 && entry.body.length <= cacheBytes) {
         while (used + entry.body.length > cacheBytes && cache.size) { const first = cache.keys().next().value; used -= cache.get(first).body.length; cache.delete(first); }
         cache.set(cacheKey, entry); used += entry.body.length;
       }
@@ -330,7 +330,7 @@ export function createRelay({ secret, apiKey, allowedOrigins = [], ttlSeconds = 
           try { void get(target(new URL(segment,upstream.url||session.url).href).href, proxyIndex).catch(()=>{}); } catch {}
         }
       }
-      const headers = { ...cors, 'Content-Type': playlist ? 'application/vnd.apple.mpegurl' : upstream.type, 'Cache-Control': playlist ? 'no-store' : `private, max-age=${Math.max(0, Math.min(300, Math.floor((session.expires - now()) / 1000)))}` };
+      const headers = { ...cors, 'Content-Type': playlist ? 'application/vnd.apple.mpegurl' : upstream.type, 'Cache-Control': (playlist || cacheBytes <= 0) ? 'no-store' : `private, max-age=${Math.max(0, Math.min(300, Math.floor((session.expires - now()) / 1000)))}` };
       let status = 200;
       if (!playlist && req.headers.range) {
         const range = req.headers.range.match(/^bytes=(\d*)-(\d*)$/);

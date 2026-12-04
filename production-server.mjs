@@ -36,11 +36,11 @@ const proxyList=proxyDownloadUrl?await downloadCncProxyList(proxyDownloadUrl):pr
 const proxyIps=readCncProxyEntries(proxyFile,proxyList).map(({host})=>host);
 const cncProxies=loadCncProxyPool(proxyFile,proxyList);
 const allocateCncProxy=cncProxies.length?createCncProxyAllocator(cncProxies.length):undefined;
-const relay=createRelay({prefetchSegments:false,secret:process.env.RELAY_SECRET,apiKey:process.env.SESSION_API_KEY,allowedOrigins:[...origins],ttlSeconds:600,cacheBytes:Math.max(8,Math.min(256,Number(process.env.CACHE_MAX_MB)||64))*1024*1024,cncProxies,allocateCncProxy,localTestMedia:Boolean(allocateCncProxy)});
+const relay=createRelay({prefetchSegments:false,secret:process.env.RELAY_SECRET,apiKey:process.env.SESSION_API_KEY,allowedOrigins:[...origins],ttlSeconds:600,cacheBytes:0,cncProxies,allocateCncProxy,localTestMedia:Boolean(allocateCncProxy)});
 const proxyRelay=proxyIps.length?createRelay({
  secret:createHmac('sha256',process.env.RELAY_SECRET).update('scorezone-admin-cnc-playback').digest('hex'),
  apiKey:process.env.SESSION_API_KEY,allowedOrigins:[...origins],ttlSeconds:3600,
- prefetchSegments:false,localTestMedia:true,mediaPrefix:'/proxy-hls',cncProxies,allocateCncProxy,
+ cacheBytes:0,prefetchSegments:false,localTestMedia:true,mediaPrefix:'/proxy-hls',cncProxies,allocateCncProxy,
 }):null;
 const cncProxyPicker={ips:proxyIps,async create(url){
  const {path,expiresAt}=await proxyRelay.createSession({url,validate:false});
@@ -74,7 +74,7 @@ const publicServer=http.createServer(async(req,res)=>{
   if(url.pathname==='/healthz'){
    let video;try{const health=await fetch(`http://127.0.0.1:${restreamPort}/healthz`,{signal:AbortSignal.timeout(1500)});video=await health.json();}catch{video={ok:false,reason:'restream-unreachable'};}
    let relayHealth;try{relayHealth=await(await fetch(`http://127.0.0.1:${relayPort}/healthz`,{signal:AbortSignal.timeout(1500)})).json();}catch{relayHealth={ok:false};}
-   send(res,200,{ok:true,relay:relayHealth,version:'playback-v25-stream-disconnect-fix',discovery:discoveryHealth(),memoryMB:Math.round(process.memoryUsage().rss/1048576),uptimeSeconds:Math.round(process.uptime()),video,videoMode:process.env.PLAYBACK_PROVIDER==='stremverse'?'cached-relay':process.env.SCOREZONE_VIDEO_MODE==='edge'?'edge':'shared',playbackProvider:process.env.PLAYBACK_PROVIDER==='stremverse'&&process.env.STREMVERSE_MANIFEST_URL?'stremverse':process.env.PLAYBACK_PROVIDER==='pengu'&&process.env.PENGU_MANIFEST_URL?'pengu':['cnc','easyplay'].includes(process.env.PLAYBACK_PROVIDER)&&process.env.CNC_MANIFEST_URL?process.env.PLAYBACK_PROVIDER:'flixnest',adminConfigured:Boolean(process.env.ADMIN_TOKEN),ffmpeg:true,configured:Boolean(process.env.IPTV_PLAYLIST_URL),features:['livescore','addon-fallback','daily-channels','xmltv-guide','supplemental-playlist','shared-restream','shared-cached-relay','segment-prefetch','scorezone-only-origin','4k-premium','hevc-filter','site-admin']},cors);return;}
+   send(res,200,{ok:true,relay:relayHealth,version:'playback-v26-pxxl-no-video-cache',discovery:discoveryHealth(),memoryMB:Math.round(process.memoryUsage().rss/1048576),uptimeSeconds:Math.round(process.uptime()),video,videoMode:'pxxl-proxy-no-cache',playbackProvider:process.env.PLAYBACK_PROVIDER==='stremverse'&&process.env.STREMVERSE_MANIFEST_URL?'stremverse':process.env.PLAYBACK_PROVIDER==='pengu'&&process.env.PENGU_MANIFEST_URL?'pengu':['cnc','easyplay'].includes(process.env.PLAYBACK_PROVIDER)&&process.env.CNC_MANIFEST_URL?process.env.PLAYBACK_PROVIDER:'flixnest',adminConfigured:Boolean(process.env.ADMIN_TOKEN),ffmpeg:true,configured:Boolean(process.env.IPTV_PLAYLIST_URL),features:['livescore','addon-fallback','daily-channels','xmltv-guide','supplemental-playlist','shared-restream','uncached-video-relay','scorezone-only-origin','4k-premium','hevc-filter','site-admin']},cors);return;}
   if(url.pathname.startsWith('/restream/')){
    if(!['GET','HEAD'].includes(req.method)){send(res,405,{error:'Method not allowed'},cors);return;}
    const upstream=http.request({hostname:'127.0.0.1',port:restreamPort,path:req.url,method:req.method,headers:{...(origin?{Origin:origin}:{}),...(req.headers.range?{Range:req.headers.range}:{})}},response=>{res.writeHead(response.statusCode,response.headers);response.pipe(res);});

@@ -35,3 +35,6 @@ The backend imports `https://iptv.pxxl.pro/epg` and `/playlist` once per 24 hour
 Guide matching requires both teams in the title or description and a matching programme interval; highlights and replays are excluded. XMLTV channel IDs join directly to playlist entries, including numbered event slots. These channels supplement DaddyLive and the configured playback provider. Existing manual removal, ordering and Premium rules still apply.
 
 Rebel's continuous MPEG-TS feeds are opened only on selection by the existing bounded shared FFmpeg restream manager, then served as HLS. Each active channel shares one backend ingest; idle feeds stop after 30 seconds. This path requires FFmpeg on the backend, independently of the current provider's original-segment relay. No frontend change or extra environment variable is required.
+
+
+Playback now uses only the Pxxl backend. Legacy PLAYBACK_RELAY_ORIGIN and PLAYBACK_RELAY_API_KEY values are ignored. Production video relay caching and prefetching are disabled, and video responses use Cache-Control: no-store. Daily catalog/guide/channel metadata remains cached. Continuous MPEG-TS sources still require temporary HLS output segments for browser playback.

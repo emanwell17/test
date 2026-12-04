@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 test('DaddyLive matching uses StremVerse IPTV and viewers share the original-segment relay',async()=>{
  const directory=await mkdtemp(join(tmpdir(),'stremverse-site-'));
- Object.assign(process.env,{PLAYBACK_PROVIDER:'stremverse',STREMVERSE_MANIFEST_URL:'https://stremverse1.alwaysdata.net/test-config/manifest.json',SCOREZONE_DATA_DIR:directory,SCOREZONE_MANAGED_BACKEND:'true',SCOREZONE_VIDEO_MODE:'shared',SESSION_API_KEY:'test-only'});
+ Object.assign(process.env,{PLAYBACK_RELAY_ORIGIN:'https://scorezone-cache-relay-test.scorezone.workers.dev',PLAYBACK_RELAY_API_KEY:'retired-unused-secret',PLAYBACK_PROVIDER:'stremverse',STREMVERSE_MANIFEST_URL:'https://stremverse1.alwaysdata.net/test-config/manifest.json',SCOREZONE_DATA_DIR:directory,SCOREZONE_MANAGED_BACKEND:'true',SCOREZONE_VIDEO_MODE:'shared',SESSION_API_KEY:'test-only'});
  const original=globalThis.fetch;let metadata=0,internal=0,shared=0;
  const media='https://stremverse1.alwaysdata.net/sv-s1/'+'a'.repeat(32)+'.m3u8',start=new Date().setUTCHours(12,0,0,0);
  globalThis.fetch=async(value,options)=>{const url=String(value);
