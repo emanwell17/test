@@ -18,7 +18,7 @@ import {fixtureIdentity,orderChannels} from '../shared/admin-catalog.js';
 import {addonCatalogUrl} from './addon-catalog-source.mjs';
 import {ensureLocalRelay,ensureLocalRestream} from './local-relay-process.mjs';
 import {readFile,writeFile,mkdir,rename} from 'node:fs/promises';
-import {channelIdentity} from '../src/daddy-matching.js';
+import {parseDaddySchedule,channelIdentity,matchDaddyEvent} from '../src/daddy-matching.js';
 import {normalizeLiveScore,includeCatalogEvent} from '../src/livescore-catalog.js';
 import {fixtureKey,parsePlaylist,providerPlaylistUrls,playlistIndex,prepareFixture,createPlaybackResolver,prioritizeChannels,matchChannelLineup} from './daily-channel-core.mjs';
 const root=pathToFileURL(join(dataRoot,'daily-channels')+sep);
@@ -34,6 +34,7 @@ const loadRebel=cncOnly?async()=>({entries:[],programmes:[]}):loadRebelGuide;
 const rebelSport=sport=>cncOnly&&usesRebelSports(sport);
 function configuredFlixEventLookup(){
  const value=process.env.FLIXNEST_EVENT_BASE;
+ if(!value&&process.env.PLAYBACK_PROVIDER!=='cnc')return null;
  if(!value){
   let lookup;
   return async fixture=>{
@@ -47,11 +48,11 @@ function configuredFlixEventLookup(){
  return createFlixEventLookup({base:base.href.replace(/\/manifest\.json\/?$/i,'').replace(/\/+$/,'')});
 }
 const flixEventNames=configuredFlixEventLookup();
-const cncMatchingSource='flixnest-clown-only-v3';
+const cncMatchingSource='flixnest-clown-events-v2';
 const recordMatchesSource=record=>record?.playbackProvider!=='cnc'||(record.matchingSource||'daddylive')===cncMatchingSource;
 let dailyPlaylist, playlistPending,cncCatalog,cncManifest;
 let playlistDiskPending, playlistRetryAt=0;
-export function discoveryHealth(){return {matchingSource:cncMatchingSource,channelEntries:dailyPlaylist?.index?[...dailyPlaylist.index.values()].reduce((n,a)=>n+a.length,0):0,scheduleEvents:resources?.events?.length||0,scheduleAvailable:Boolean(resources?.scheduleAvailable),indexLoading:Boolean(playlistPending),dailyPreparing:Boolean(preparing),activeLookups:cncDiscoveries.size};}
+export function discoveryHealth(){return {channelEntries:dailyPlaylist?.index?[...dailyPlaylist.index.values()].reduce((n,a)=>n+a.length,0):0,scheduleEvents:resources?.events?.length||0,scheduleAvailable:Boolean(resources?.scheduleAvailable),indexLoading:Boolean(playlistPending),dailyPreparing:Boolean(preparing),activeLookups:cncDiscoveries.size};}
 async function get(url,type='json') { const r=await fetch(url,{signal:AbortSignal.timeout(25000)});if(!r.ok){const error=Error(`Upstream HTTP ${r.status}`);error.status=r.status;throw error;}return type==='text'?r.text():r.json(); }
 async function load(){
  if(!loaded)loaded=(async()=>{
@@ -68,9 +69,9 @@ async function load(){
    for(const record of Object.values(database.matches)){record.channels=(record.channels||[]).filter(channel=>provider!=='flixnest'?cncMediaUrl(channel.url):flixChannelUrl(channel.url));record.preparedDay='';}
    database.sourceProvider=provider;database.completedSports=[];
   }
-  if(provider!=='flixnest'&&database.matchingPolicy!==cncMatchingSource){
+  if(provider!=='flixnest'&&database.matchingPolicy!=='daddy-only-v3-english'){
    for(const record of Object.values(database.matches)){record.channels=[];record.match=null;record.preparedDay='';record.checkedAt=0;}
-   database.completedSports=[];database.matchingPolicy=cncMatchingSource;
+   database.completedSports=[];database.matchingPolicy='daddy-only-v3-english';
   }
   return database;
  })();
@@ -149,10 +150,10 @@ async function inputs(){
  if(resources?.day===day() && resources.scheduleExpires>Date.now())return resources;
  if(resourcePending)return resourcePending;
  resourcePending=(async()=>{
- const index=await loadPlaylist();
- // Fixture schedules come from the catalog. Channel discovery uses only
- // Flixnest metadata and Clown's event entries; no DaddyLive requests.
- resources={day:day(),events:[],index,scheduleAvailable:false,scheduleExpires:Date.now()+300000};return resources;
+ const [html,index]=await Promise.all([flixEventNames?null:get('https://thedaddy.pk/','text').catch(()=>null),loadPlaylist()]);
+ const parsed=html===null?[]:parseDaddySchedule(html);
+ const events=parsed.length?parsed:resources?.events||[];
+ resources={day:day(),events,index,scheduleAvailable:parsed.length>0,scheduleExpires:Date.now()+300000};return resources;
  })().finally(()=>resourcePending=null);return resourcePending;
 }
 async function prepareAddonSport(sport, source){
@@ -255,8 +256,8 @@ export async function adminPlaylist(options){
 const flixChannelUrl=value=>{try{const u=new URL(value);return u.origin==='https://live.flixnest.app'&&!u.username&&!u.password&&/^\/u\/[A-Za-z0-9_.-]+\/live\/stream\/[^/]+\.m3u8$/.test(u.pathname);}catch{return false;}};
 export async function adminEventChannels(fixture){
  const cnc=Boolean(await configuredCncManifest());
- const source=await inputs();
- const names=await flixEventNames(fixture).catch(()=>[]);
+ const source=await inputs();const event=matchDaddyEvent(source.events,fixture);
+ const names=flixEventNames?await flixEventNames(fixture).catch(()=>[]):(event?.channels||[]).map(c=>c.name);
  const index=source.index;
  const queries=[...new Set([fixture.home,...names.map(broadcasterQuery)].filter(Boolean))].slice(0,12);
  if(cnc)for(const query of queries)await cncCatalog.search(query);
@@ -429,8 +430,9 @@ function broadcasterQuery(name){
 async function discoverCncChannels(fixture){
  const key=fixtureKey(fixture),source=await inputs();
  let index=source.index,all=[...index.values()].flat();
+ const event=matchDaddyEvent(source.events,fixture);
  const eventFeeds=true;
- const broadcasterNames=await flixEventNames(fixture).catch(()=>[]);
+ const broadcasterNames=flixEventNames?await flixEventNames(fixture).catch(()=>[]):(event?.channels||[]).map(channel=>channel.name);
  const confirmed=confirmedCncBroadcasters(fixture);
  const names=prioritizeChannels([...new Set([...confirmed,...broadcasterNames])].map(name=>({name}))).map(c=>c.name);
  const missing=names.filter(name=>!matchingCncChannels([name],all).length);
