@@ -353,7 +353,7 @@ export function createRelay({ secret, apiKey, allowedOrigins = [], ttlSeconds = 
     } catch (error) {
       // No source URLs, signed queries or API secrets in public errors or logs.
       const status = error.status || 502;
-      if(stream&&[429,502,504].includes(status))onMediaFailure?.(stream);
+      if(stream&&([403,404,410,429,502,504].includes(status)||error.message==="Upstream returned HTTP 503"))onMediaFailure?.(stream);
       return send(res, status, error.status ? error.message : 'Relay request failed', { ...cors, 'Cache-Control': 'no-store', ...(status === 503 ? { 'Retry-After': '2' } : {}) });
     } finally { lease?.release(); }
   }

@@ -254,3 +254,7 @@ test('CNC CDN hosts are allowed only for provider segment paths',()=>{
   for(const bad of [segment.replace(host,host+'.evil.test'),segment.replace('/3071_100.ts','/other.ts'),segment+'?redirect=1',`https://${host}/admin`])assert.throws(()=>mediaTarget(bad));
  }
 });
+test('an upstream 403 removes the failed source from playability screening, not an unrelated channel',async()=>{
+ const blocked='https://sxcce.dpdns.org/live/1527817.m3u8',failures=[];const handler=createRelay({secret,apiKey,localTestMedia:true,allocateCncProxy:()=>({index:0,release(){}}),cncProxies:[{}],onMediaFailure:url=>failures.push(url),fetcher:async()=>{throw Object.assign(Error('Upstream forbidden'),{status:403});}});
+ const created=await call(handler,'/api/sessions',{method:'POST',headers:{authorization:`Bearer ${apiKey}`},body:{url:blocked,validate:false}});assert.equal(created.status,200);const result=await call(handler,JSON.parse(created.body).path);assert.equal(result.status,403);assert.deepEqual(failures,[blocked]);
+});
