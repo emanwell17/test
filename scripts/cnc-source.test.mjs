@@ -42,10 +42,29 @@ test('CNC searches persist hits and misses, coalesce callers, and limit hourly r
   await get.search('absent');assert.equal(calls,initial+2);
   const restored=createCncCatalog(options);await restored.search('tnt');await restored.search('absent');assert.equal(calls,initial+2);
   for(let i=0;i<65;i++)await get.search('missing'+i);
-  assert.equal(calls,initial+60);
-  time+=31*60000;await get.search('absent');assert.equal(calls,initial+60);
-  time+=31*60000;await get.search('absent');assert.equal(calls,initial+61);
+  assert.equal(calls,initial+52);
+  await get.search('premier league',{priority:true});assert.equal(calls,initial+53);
+  time+=31*60000;await get.search('absent');assert.equal(calls,initial+53);
+  time+=31*60000;await get.search('absent');assert.equal(calls,initial+54);
  }finally{await rm(directory,{recursive:true,force:true});}
+});
+
+test('catalog refresh keeps valid Premier League search results and uses page zero',async()=>{
+ const directory=await mkdtemp(join(tmpdir(),'cnc-premier-'));
+ let now=Date.now();
+ const get=createCncCatalog({manifestUrl:'https://cncverse.dpdns.org/u/'+('b'.repeat(32))+'/manifest.json',dataRoot:directory,now:()=>now,fetcher:async url=>{
+  if(url.includes('search=premier')){
+   assert(url.includes('search=premier%20league&skip=0.json'));
+   return Response.json({metas:[meta('ES: DAZN 36 [Tottenham - Arsenal]','101')]});
+  }
+  return Response.json({metas:[meta('UK| TNT SPORTS 1 HD','102')]});
+ }});
+ try{
+  await get.search('premier league',{priority:true});
+  now+=31*60000;
+  const refreshed=await get({refresh:true});
+  assert(refreshed.some(channel=>channel.name.includes('Tottenham - Arsenal')));
+ }finally{await rm(directory,{recursive:true,force:true,maxRetries:3});}
 });
 
 test('UK and US Daddy broadcasters match regional labels and keep different feeds before variants',()=>{
@@ -53,4 +72,14 @@ test('UK and US Daddy broadcasters match regional labels and keep different feed
  const result=matchingCncChannels(['USA Network','Sky Sports Main Event'],channels);
  assert.deepEqual(result.map(c=>c.id),['us1','uk1','us2','uk2','uk3']);
  assert.equal(matchingCncChannels(['Sky Sport 5 NZ'],[{id:'de',name:'DE: SKY SPORT 5 HD'}]).length,0);
+});
+
+
+test('Flixnest channel aliases match the same Clown region and number only',async()=>{
+ const {matchingCncChannels}=await import('./cnc-source.mjs');const channels=[{id:'a',name:'AU: STAN SPORT BG 34 [Spurs vs Arsenal]'},{id:'b',name:'AU: STAN SPORT BG 35 [Spurs vs Arsenal]'},{id:'c',name:'UK: EPL : ARSENAL'},{id:'d',name:'US: PARAMOUNT PPV 008 [Genoa vs Torino]'}];
+ assert.deepEqual(matchingCncChannels(['AU: STAN 34'],channels).map(c=>c.id),['a']);assert.deepEqual(matchingCncChannels(['UK: EPL ARSENAL'],channels).map(c=>c.id),['c']);assert.deepEqual(matchingCncChannels(['US: PARAMOUNT PPV 008'],channels).map(c=>c.id),['d']);assert.deepEqual(matchingCncChannels(['UK: STAN 34'],channels),[]);
+});
+test('Clown own event search accepts both teams and hyphens but rejects other opponents and dates',async()=>{
+ const {matchingCncFixtureChannels}=await import('./cnc-source.mjs');const game={home:'Genoa',away:'Torino',sport:'football',start:Date.UTC(2026,11,6,11,30)};const channels=[{id:'a',name:'ES: DAZN 17 [Genoa - Torino | Serie A (2026-12-06 11:30:00)]'},{id:'b',name:'US: PRIME 34 [Genoa vs Torino (2026-12-06 11:13:00)]'},{id:'c',name:'US: PRIME 35 [Genoa vs Torino (2026-11-06 11:13:00)]'},{id:'d',name:'US: PRIME 36 [Genoa vs Milan (2026-12-06 11:13:00)]'}];
+ assert.deepEqual(matchingCncFixtureChannels(game,channels).map(c=>c.id),['a','b']);
 });

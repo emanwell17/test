@@ -141,7 +141,7 @@ export async function fetchMedia(value,redirects=0,options={}){
  const url=target(value);if(redirects>3)throw fail('Too many upstream redirects',502);
  const easyplay=url.hostname==='85.137.55.250'||url.hostname==='stariptv.me'||/^[a-z0-9]{8}\.fhvpnw\.com$/.test(url.hostname)||/^\d+\.(?:c29s|j18m)\.cc$/.test(url.hostname);
  if(options.dispatcher)await resolvePublicAddresses(url.hostname.replace(/^\[|\]$/g,''));
- const response=await upstreamFetch(url,{dispatcher:options.dispatcher||upstreamAgent,redirect:'manual',signal:options.signal||AbortSignal.timeout(60000),headers:{Accept:'*/*','Accept-Encoding':'identity','User-Agent':easyplay?'VLC/3.0.20 LibVLC/3.0.20':'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'}});
+ const response=await upstreamFetch(url,{dispatcher:options.dispatcher||upstreamAgent,redirect:'manual',signal:options.signal||AbortSignal.timeout(60000),headers:{Accept:'*/*','Accept-Encoding':'identity',...(options.range?{Range:options.range}:{}),'User-Agent':easyplay?'VLC/3.0.20 LibVLC/3.0.20':'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'}});
  if([301,302,303,307,308].includes(response.status)&&response.headers.get('location')){
   const location=response.headers.get('location');await response.body?.cancel();
   const next=target(new URL(location,url).href);return fetchMedia(next.href,redirects+1,options);
@@ -155,7 +155,8 @@ export async function fetchMedia(value,redirects=0,options={}){
 
 export function createCncProxyAllocator(size, {now = Date.now, idleMs = 60000} = {}) {
   const streams = new Map();
-  const allocate = stream => {
+  let nextProbe = 0;
+  const allocate = (stream,{probe=false}={}) => {
     const loads = Array(size).fill(0);
     for (const [key, lease] of streams) {
       if (!lease.active && lease.expires <= now()) streams.delete(key);
@@ -163,15 +164,20 @@ export function createCncProxyAllocator(size, {now = Date.now, idleMs = 60000} =
     }
     let lease = streams.get(stream);
     if (!lease) {
-      const index = loads.findIndex(count => count < 3);
+      const first = probe ? Math.floor(nextProbe / 3) : 0;
+      const offset = loads.findIndex((_, distance) => loads[(first + distance) % size] < 3);
+      const index = offset < 0 ? -1 : (first + offset) % size;
       if (index < 0) throw fail('All proxy stream slots are in use', 503);
-      lease = {index, active: 0, expires: 0};
+      if (probe) nextProbe = ((offset ? index * 3 : nextProbe) + 1) % (size * 3);
+      lease = {index, active: 0, expires: 0, played: false};
       streams.set(stream, lease);
     }
     lease.active++;
+    if(!probe)lease.played=true;
     return {index: lease.index, release() {
       lease.active--;
-      lease.expires = now() + idleMs;
+      if(!probe)lease.expires = now() + idleMs;
+      if(!lease.played&&!lease.active)streams.delete(stream);
     }};
   };
   allocate.activeStreams = () => [...streams.entries()]
@@ -180,7 +186,7 @@ export function createCncProxyAllocator(size, {now = Date.now, idleMs = 60000} =
   return allocate;
 }
 
-export function createRelay({ secret, apiKey, allowedOrigins = [], ttlSeconds = 600, cacheBytes = 64 * 1024 * 1024, maxConcurrent=64, prefetchSegments=true, fetcher = fetchMedia, now = Date.now, cncProxies = loadCncProxyPool(process.env.SCOREZONE_CNC_PROXY_FILE), localTestMedia = false, mediaPrefix = '/hls', allocateCncProxy } = {}) {
+export function createRelay({ secret, apiKey, allowedOrigins = [], ttlSeconds = 600, cacheBytes = 64 * 1024 * 1024, maxConcurrent=64, prefetchSegments=true, fetcher = fetchMedia, now = Date.now, cncProxies = loadCncProxyPool(process.env.SCOREZONE_CNC_PROXY_FILE), localTestMedia = false, mediaPrefix = '/hls', allocateCncProxy, onMediaFailure } = {}) {
   const target = localTestMedia ? localTestMediaTarget : mediaTarget;
   if (String(secret || '').length < 32 || String(apiKey || '').length < 24 || String(secret).startsWith('replace-with') || String(apiKey).startsWith('replace-with')) throw new Error('Configure RELAY_SECRET (32+ characters) and SESSION_API_KEY (24+ characters)');
   const key = createHash('sha256').update(secret).digest(), cache = new Map(), pending = new Map(), tokens = new Map();
@@ -291,7 +297,7 @@ export function createRelay({ secret, apiKey, allowedOrigins = [], ttlSeconds = 
     return {path: link({url: url.href, expires, proxyIndex, stream, playlist: true}), expiresAt: expires};
   }
   async function handle(req, res) {
-    let lease;
+    let lease,stream;
     const route = new URL(req.url, 'http://relay.internal');
     const origin = req.headers.origin;
     const cors = origin && allowedOrigins.includes(origin) ? { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Headers': 'Content-Type, Authorization, Range', 'Access-Control-Allow-Methods': 'GET, HEAD, POST, OPTIONS', 'Access-Control-Expose-Headers': 'Content-Length, Content-Range', Vary: 'Origin' } : {};
@@ -313,6 +319,7 @@ export function createRelay({ secret, apiKey, allowedOrigins = [], ttlSeconds = 
       if (!match || !['GET','HEAD'].includes(req.method)) return send(res, 404, 'Not found', cors);
       const session = open(match[1]);
       if (!session) return send(res, 401, 'Playback link expired or invalid', { ...cors, 'Cache-Control': 'no-store' });
+      stream = session.stream;
       const mediaUrl = target(session.url).href;
       if (session.stream) {
         if (req.method === 'HEAD') return send(res, 200, '', { ...cors, 'Cache-Control': 'no-store' });
@@ -346,6 +353,7 @@ export function createRelay({ secret, apiKey, allowedOrigins = [], ttlSeconds = 
     } catch (error) {
       // No source URLs, signed queries or API secrets in public errors or logs.
       const status = error.status || 502;
+      if(stream&&[429,502,504].includes(status))onMediaFailure?.(stream);
       return send(res, status, error.status ? error.message : 'Relay request failed', { ...cors, 'Cache-Control': 'no-store', ...(status === 503 ? { 'Retry-After': '2' } : {}) });
     } finally { lease?.release(); }
   }

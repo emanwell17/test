@@ -5,9 +5,9 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 test('DaddyLive matching uses StremVerse IPTV and viewers share the original-segment relay',async()=>{
  const directory=await mkdtemp(join(tmpdir(),'stremverse-site-'));
- Object.assign(process.env,{PLAYBACK_RELAY_ORIGIN:'https://scorezone-cache-relay-test.scorezone.workers.dev',PLAYBACK_RELAY_API_KEY:'retired-unused-secret',PLAYBACK_PROVIDER:'stremverse',STREMVERSE_MANIFEST_URL:'https://stremverse1.alwaysdata.net/test-config/manifest.json',SCOREZONE_DATA_DIR:directory,SCOREZONE_MANAGED_BACKEND:'true',SCOREZONE_VIDEO_MODE:'shared',SESSION_API_KEY:'test-only'});
- const original=globalThis.fetch;let metadata=0,internal=0,shared=0;
- const media='https://stremverse1.alwaysdata.net/sv-s1/'+'a'.repeat(32)+'.m3u8',start=new Date().setUTCHours(12,0,0,0);
+ Object.assign(process.env,{PLAYBACK_PROVIDER:'stremverse',STREMVERSE_MANIFEST_URL:'https://stremverse1.alwaysdata.net/test-config/manifest.json',SCOREZONE_DATA_DIR:directory,SCOREZONE_MANAGED_BACKEND:'true',SCOREZONE_VIDEO_MODE:'shared',SESSION_API_KEY:'test-only'});
+ const original=globalThis.fetch,originalNow=Date.now;let metadata=0,internal=0,shared=0;
+ const media='https://stremverse1.alwaysdata.net/sv-s1/'+'a'.repeat(32)+'.m3u8',start=new Date().setUTCHours(12,0,0,0);Date.now=()=>start;
  globalThis.fetch=async(value,options)=>{const url=String(value);
   if(url.includes('/catalog/tv/stremverse_iptv/'))return Response.json({metas:[{id:'ttv:direct_0123456789abcdef',name:'Sky Sports Main Event',genres:['English']},{id:'ttv:direct_1111111111111111',name:'Sky Sports Main Event 4K',genres:['English']}]});
   if(url==='https://thedaddy.pk/'){const date=new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/London',day:'numeric',month:'short',year:'numeric'}).format(start);return new Response(`<div class="schedule__dayTitle">${date}</div><div class="schedule__catHeader"><div class="card__meta">All Soccer Events</div></div><div class="schedule__event"><span data-time="12:00"></span><span class="schedule__eventTitle">Manchester City vs Leeds United</span><a href="/watch.php?id=38">Sky Sports Main Event</a></div>`);}
@@ -31,5 +31,5 @@ test('DaddyLive matching uses StremVerse IPTV and viewers share the original-seg
   const legacyId='c'.repeat(24);
   await updateAdminSettings(settings=>{settings.streams[fixtureIdentity(fixture)]={[legacyId]:{enabled:true,locked:true,channel:{id:legacyId,name:'UK: SKY SPORTS MAIN EVENTS FHD',url:'https://pengu.uk/old/stream/tv/pp-live%3Apengutv~old.json'}}};settings.streamOrder[fixtureIdentity(fixture)]=[legacyId];});
   const remapped=await listDailyChannels(fixture);assert.equal(remapped.channels[0].name,'UK: Sky Sports Main Event');assert.equal(remapped.channels[0].provider,'StremVerse');assert.equal(remapped.channels[0].locked,true);
- }finally{globalThis.fetch=original;await rm(directory,{recursive:true,force:true});}
+ }finally{globalThis.fetch=original;Date.now=originalNow;await rm(directory,{recursive:true,force:true});}
 });

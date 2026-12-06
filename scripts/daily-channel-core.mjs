@@ -14,10 +14,12 @@ export function prioritizeChannels(channels) {
   return [...channels].sort((a,b) => priority(a)-priority(b));
 }
 export function matchChannelLineup(channels) {
- const open=channels.filter(channel=>!channel.locked);
- const premium=channels.find(channel=>channel.locked)||
+ const byBitrate=(a,b)=>(a.bitrateMbps??Infinity)-(b.bitrateMbps??Infinity);
+ const ordered=[...channels].sort(byBitrate);
+ const open=ordered.filter(channel=>!channel.locked);
+ const premium=ordered.find(channel=>channel.locked)||
   (open[2]&&{...open[2],adminLocked:true,locked:true});
- return [...open.slice(0,2),...(premium?[premium]:[])];
+ return [...open.slice(0,2),...(premium?[premium]:[])].sort(byBitrate);
 }
 export function parsePlaylist(text, playlistUrl) {
   const prefix=playlistUrl?new URL(playlistUrl).pathname.replace(/playlist\.m3u8$/, 'stream/'):null;

@@ -1,3 +1,4 @@
+import {matchingFlixEvent,matchingFlixTeamChannel} from './flix-event-channels.mjs';
 import {rebelMediaUrl} from './rebel-source.mjs';
 import {createHash} from 'node:crypto';
 import {readFile,writeFile,mkdir,rename} from 'node:fs/promises';
@@ -36,7 +37,7 @@ export function cncChannels(metas){
  return [...result.values()];
 }
 export function matchingCncChannels(names,channels){
- const normalize=value=>channelIdentity(canonicalCncName(value).replace(/\bARENA\s+(\d+)\s+PREMIUM\b/gi,'ARENA PREMIUM $1').replace(/\s*·\s*(?:LIVE|HD|UHD|FHD)\s*$/i,'').replace(/\s*\[(?:BK|BACKUP)\]/gi,'').replace(/\bBACKUP\b/gi,''));
+ const normalize=value=>channelIdentity(canonicalCncName(value).replace(/\s*\[[^\]]+\]\s*$/g,'').replace(/^AU:\s*STAN(?: SPORT)?(?: BG)?\s*0*(\d+)\b/i,'AU: STAN SPORT $1').replace(/^(UK:\s*EPL)\s*:\s*/i,'$1 ').replace(/\bARENA\s+(\d+)\s+PREMIUM\b/gi,'ARENA PREMIUM $1').replace(/\s*·\s*(?:LIVE|HD|UHD|FHD)\s*$/i,'').replace(/\s*\[(?:BK|BACKUP)\]/gi,'').replace(/\bBACKUP\b/gi,''));
  const selected=new Map(),groups=[];
  for(const wanted of names){
   const a=normalize(wanted);
@@ -47,6 +48,12 @@ export function matchingCncChannels(names,channels){
  // Keep distinct broadcasters ahead of multiple variants of one feed.
  for(let i=0;groups.some(group=>group[i]);i++)for(const group of groups)if(group[i])selected.set(group[i].id,group[i]);
  return [...selected.values()];
+}
+export function matchingCncFixtureChannels(fixture,channels){
+ return channels.filter(channel=>{
+  const bracket=String(channel.name).match(/\[([^\]]+)\]/)?.[1];
+  return bracket?matchingFlixEvent({name:bracket},fixture):matchingFlixTeamChannel(channel.name,fixture)||(/^(?:next|live)\s*\|/i.test(channel.name)&&matchingFlixEvent({name:channel.name},fixture));
+ });
 }
 export function createCncCatalog({manifestUrl,dataRoot,fetcher=fetch,now=Date.now,provider=process.env.PLAYBACK_PROVIDER==='easyplay'?'EasyPlayLiveTV':'ClownIPTV'}){
  const base=manifestUrl.replace(/\/manifest\.json$/,''),fingerprint=createHash('sha256').update(manifestUrl+'|sports-index-v3|'+provider).digest('hex');
@@ -82,7 +89,11 @@ export function createCncCatalog({manifestUrl,dataRoot,fetcher=fetch,now=Date.no
      return collected;
     }));metas.push(...pages.flat());
    }
-   const channels=[...new Map(decodeChannels(metas).map(channel=>[channel.id,channel])).values()];if(!channels.length)throw Error('CNC returned no compatible channels');
+   const imported=decodeChannels(metas);
+   if(!imported.length)throw Error('CNC returned no compatible channels');
+   const searchIds=new Set([...searches.values()].filter(entry=>entry.expires>now()).flatMap(entry=>entry.ids));
+   const searchChannels=(snapshot?.channels||[]).filter(channel=>searchIds.has(channel.id));
+   const channels=[...new Map([...searchChannels,...imported].map(channel=>[channel.id,channel])).values()];
    snapshot={savedAt:now(),channels};retryAt=0;
    await persist();
    return channels;
@@ -90,19 +101,22 @@ export function createCncCatalog({manifestUrl,dataRoot,fetcher=fetch,now=Date.no
   if(snapshot&&!refresh){void pending.catch(()=>{});return snapshot.channels;}
   return pending;
  }
- catalog.search=async query=>{
+ catalog.search=async (query,{priority=false}={})=>{
   query=String(query||'').trim().slice(0,100);if(query.length<3)return [];
   await catalog();
-  const key=query.toLowerCase(),hit=searches.get(key);
-  if(hit?.expires>now())return snapshot.channels.filter(channel=>hit.ids.includes(channel.id));
+  const key='paged:'+query.toLowerCase(),hit=searches.get(key);
+  if(hit?.expires>now()){
+   const channels=snapshot.channels.filter(channel=>hit.ids.includes(channel.id));
+   if(channels.length===hit.ids.length)return channels;
+  }
   if(searchPending.has(key))return searchPending.get(key);
   const job=searchQueue.catch(()=>{}).then(async()=>{
    while(searchBudget.length&&searchBudget[0]<now()-3600000)searchBudget.shift();
    // Bound metadata searches across all games and admin searches on this server.
-   if(searchBudget.length>=60)return [];
+   if(searchBudget.length>=(priority?60:52))return [];
    searchBudget.push(now());
    try{
-    const r=await fetcher(base+'/catalog/tv/cnc_'+provider+'_tv/search='+encodeURIComponent(query)+'.json',{signal:AbortSignal.timeout(20000),redirect:'error'});
+    const r=await fetcher(base+'/catalog/tv/cnc_'+provider+'_tv/search='+encodeURIComponent(query)+'&skip=0.json',{signal:AbortSignal.timeout(20000),redirect:'error'});
     if(!r.ok)throw Error('CNC channel search unavailable');const channels=decodeChannels((await r.json()).metas);
     if(channels.length)snapshot.channels=[...new Map([...snapshot.channels,...channels].map(channel=>[channel.id,channel])).values()];
     searches.set(key,{ids:channels.map(c=>c.id),expires:now()+(channels.length?86400000:30*60000)});

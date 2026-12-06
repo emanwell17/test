@@ -27,8 +27,8 @@ test('admin controls persist, protect playlist access, and enforce removal and l
  const manual={id:channelKey(source.replace('123','456')),name:'FR: MANUAL SPORT HD',url:source.replace('123','456')};
  const day=new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Lagos',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
  await mkdir(join(directory,'daily-channels'));
- await writeFile(join(directory,'daily-channels','playlist-index.json'),JSON.stringify({version:20,fingerprint:createHash('sha256').update(process.env.IPTV_PLAYLIST_URL).digest('hex'),entries:[channel,manual],savedAt:Date.now(),day}));
- await writeFile(join(directory,'daily-channels','current.json'),JSON.stringify({version:16,day,matches:{[fixtureKey(fixture)]:{fixture,channels:[channel],preparedDay:day}},completedSports:[]}));
+ await writeFile(join(directory,'daily-channels','playlist-index.json'),JSON.stringify({version:21,fingerprint:createHash('sha256').update(process.env.IPTV_PLAYLIST_URL).digest('hex'),entries:[channel,manual],savedAt:Date.now(),day}));
+ await writeFile(join(directory,'daily-channels','current.json'),JSON.stringify({version:21,day,matches:{[fixtureKey(fixture)]:{fixture,channels:[channel],preparedDay:day}},completedSports:[]}));
  const dependencies={playlist:adminPlaylist,listChannels:listDailyChannels,catalog:async()=>({data:{Stages:[]}}),leagueDirectory:async()=>[{name:'Test League',country:'England',stage:{Cnm:'England',CompN:'Test League'}}]};
  const request=(path,body,token='test-admin-only',deps=dependencies)=>adminApi(new Request('https://backend.test/api/'+path,{headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},method:body?'POST':'GET',...(body?{body:JSON.stringify(body)}:{})}),deps);
  const save=async body=>{const result=await request('admin/site/change',body);assert.equal(result.status,200,JSON.stringify(await result.clone().json()));const saved=await result.json();assert.equal(saved.settings.revision,saved.revision);assert(saved.settings.defaultLeagues);if(body.action==='stream'&&body.enabled){assert.equal(saved.channel.id,body.channelId);assert.equal(saved.channel.url,undefined);if(typeof body.locked==='boolean')assert.equal(saved.channel.locked,body.locked);}};
@@ -79,7 +79,7 @@ test('admin controls persist, protect playlist access, and enforce removal and l
   assert.equal(restored.length,2);assert(restored.some(entry=>entry.id===manual.id&&entry.url===manual.url&&entry.locked));
   await assert.rejects(playDailyChannel(list.key,manual.id),error=>error.status===403);
   await save({...fixture,action:'order',kind:'streams',order:[manual.id,channel.id]});
-  assert.deepEqual((await listDailyChannels(fixture)).channels.map(entry=>entry.id),[manual.id,channel.id]);
+  assert.deepEqual((await listDailyChannels(fixture,{includeUnreleased:true})).channels.map(entry=>entry.id),[manual.id,channel.id]);
   await save({action:'order',kind:'leagues',sport:'football',order:[{name:'Other League',country:'England'},{name:'Test League',country:'England'}]});
   const orderedSettings=await adminSettings();
   assert.equal(applyCatalogSettings([],'football',orderedSettings)[0]._leaguePriority,1);

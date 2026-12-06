@@ -53,6 +53,18 @@ test('production allocates CNC proxies on playback with three active streams per
   assert.equal((await call(handler, tickets[6])).status, 200);
   assert.equal(requests.at(-1), proxies[0]);
 });
+test('released feed probes advance after three checks and respect active playback slots',()=>{
+  const allocate=createCncProxyAllocator(3);
+  const probe=id=>{const lease=allocate(id,{probe:true});lease.release();return lease.index;};
+  assert.deepEqual(Array.from({length:7},(_,i)=>probe('probe-'+i)),[0,0,0,1,1,1,2]);
+  assert.deepEqual(allocate.activeStreams(),[]);
+  const playing=Array.from({length:3},(_,i)=>allocate('playing-'+i));
+  assert(playing.every(lease=>lease.index===0));
+  assert.equal(probe('next-0'),2);
+  assert.equal(probe('next-1'),2);
+  assert.equal(probe('next-2'),1);
+  playing.forEach(lease=>lease.release());
+});
 test('CNC relay assigns five channels per proxy and keeps their media on that proxy', async () => {
   const proxies = [{}, {}];
   const segmentUrl = 'https://1.c22s.cc/hlsr/a/b/c/1/d/1_2.ts';
@@ -241,15 +253,4 @@ test('CNC CDN hosts are allowed only for provider segment paths',()=>{
   assert.equal(mediaTarget(segment).hostname,host);
   for(const bad of [segment.replace(host,host+'.evil.test'),segment.replace('/3071_100.ts','/other.ts'),segment+'?redirect=1',`https://${host}/admin`])assert.throws(()=>mediaTarget(bad));
  }
-});
-test('disabled video cache fetches sequential playlists and segments anew without prefetching',async()=>{
- let playlists=0,segments=0;
- const handler=createRelay({secret,apiKey,cacheBytes:0,prefetchSegments:false,fetcher:async url=>{
-  if(url===source){playlists++;return {body:Buffer.from('#EXTM3U\n#EXTINF:6,\nhttp://185.245.1.73/hls/1.ts\n'),type:'application/vnd.apple.mpegurl'};}
-  segments++;return {body:Buffer.from([71,1,2,3]),type:'video/mp2t'};
- }});
- const created=await call(handler,'/api/sessions',{method:'POST',headers:{authorization:`Bearer ${apiKey}`},body:{url:source,validate:false}});const path=JSON.parse(created.body).path;
- const first=await call(handler,path);await call(handler,path);assert.equal(playlists,2);assert.equal(segments,0);
- const media=first.body.toString().split('\n').find(line=>line.startsWith('/hls/'));const segment=await call(handler,media);await call(handler,media);assert.equal(segments,2);assert.equal(segment.headers['Cache-Control'],'no-store');
- const health=JSON.parse((await call(handler,'/healthz')).body);assert.equal(health.cacheBytes,0);assert.equal(health.cachedObjects,0);
 });

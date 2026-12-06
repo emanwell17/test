@@ -1,6 +1,7 @@
 import {SITE_ORIGINS,siteRequestAllowed} from './scripts/site-access.mjs';
 import http from 'node:http';
 import {createHmac} from 'node:crypto';
+import {loadMatchFeedScreen} from './scripts/match-feed-screen.mjs';
 import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {join} from 'node:path';
@@ -20,7 +21,7 @@ const ffmpeg=spawnSync(process.env.FFMPEG_PATH,['-version'],{windowsHide:true,st
 if(!ffmpeg)throw Error('FFmpeg is required for shared restreaming');
 const {relayPort,restreamPort,publicOrigin,localFrontendOrigin,configuredCncManifest}=await import('./scripts/runtime-config.mjs');
 if(!await configuredCncManifest())throw Error('Set CNC_MANIFEST_URL to run Scorezone');
-const [{createRelay,createCncProxyAllocator,downloadCncProxyList,readCncProxyEntries,loadCncProxyPool},{startRestreamServer},{startDailyPreparation,listDailyChannels,playDailyChannel,discoveryHealth,invalidateDailyPlayback,listCncTvChannels,playCncTvChannel},{localPremiumAccess},{catalogApi}]=await Promise.all([
+const [{createRelay,createCncProxyAllocator,downloadCncProxyList,readCncProxyEntries,loadCncProxyPool,fetchMedia},{startRestreamServer},{startDailyPreparation,listDailyChannels,playDailyChannel,discoveryHealth,invalidateDailyPlayback,listCncTvChannels,playCncTvChannel},{localPremiumAccess},{catalogApi}]=await Promise.all([
  import('./relay.mjs'),import('./scripts/local-restream.mjs'),import('./scripts/daily-channels.mjs'),import('./scripts/local-premium-access.mjs'),import('./scripts/catalog-api.mjs'),
 ]);
 let adminOrigin='';
@@ -36,7 +37,8 @@ const proxyList=proxyDownloadUrl?await downloadCncProxyList(proxyDownloadUrl):pr
 const proxyIps=readCncProxyEntries(proxyFile,proxyList).map(({host})=>host);
 const cncProxies=loadCncProxyPool(proxyFile,proxyList);
 const allocateCncProxy=cncProxies.length?createCncProxyAllocator(cncProxies.length):undefined;
-const relay=createRelay({prefetchSegments:false,secret:process.env.RELAY_SECRET,apiKey:process.env.SESSION_API_KEY,allowedOrigins:[...origins],ttlSeconds:600,cacheBytes:0,cncProxies,allocateCncProxy,localTestMedia:Boolean(allocateCncProxy)});
+const screenFeeds=await loadMatchFeedScreen({dataRoot:storage.path,fetchMedia,cncProxies,allocateCncProxy});
+const relay=createRelay({prefetchSegments:false,secret:process.env.RELAY_SECRET,apiKey:process.env.SESSION_API_KEY,allowedOrigins:[...origins],ttlSeconds:600,cacheBytes:0,cncProxies,allocateCncProxy,localTestMedia:Boolean(allocateCncProxy),onMediaFailure:screenFeeds.markUnavailable});
 const proxyRelay=proxyIps.length?createRelay({
  secret:createHmac('sha256',process.env.RELAY_SECRET).update('scorezone-admin-cnc-playback').digest('hex'),
  apiKey:process.env.SESSION_API_KEY,allowedOrigins:[...origins],ttlSeconds:3600,
@@ -49,7 +51,7 @@ const cncProxyPicker={ips:proxyIps,async create(url){
 const internal=http.createServer((req,res)=>{relay(req,res).catch(()=>{if(!res.headersSent)res.writeHead(502);res.end('Relay unavailable');});});
 await new Promise((resolve,reject)=>{internal.once('error',reject);internal.listen(relayPort,'127.0.0.1',resolve);});
 await startRestreamServer({onInputFailure:invalidateDailyPlayback});
-const stopPreparation=startDailyPreparation();
+const stopPreparation=startDailyPreparation({screenFeeds});
 const {adminApi}=await import('./scripts/admin-api.mjs');
 const {adminPlaylist,adminEventChannels}=await import('./scripts/daily-channels.mjs');
 const send=(res,status,data,cors={})=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store',...cors});res.end(JSON.stringify(data));};
@@ -74,7 +76,7 @@ const publicServer=http.createServer(async(req,res)=>{
   if(url.pathname==='/healthz'){
    let video;try{const health=await fetch(`http://127.0.0.1:${restreamPort}/healthz`,{signal:AbortSignal.timeout(1500)});video=await health.json();}catch{video={ok:false,reason:'restream-unreachable'};}
    let relayHealth;try{relayHealth=await(await fetch(`http://127.0.0.1:${relayPort}/healthz`,{signal:AbortSignal.timeout(1500)})).json();}catch{relayHealth={ok:false};}
-   send(res,200,{ok:true,relay:relayHealth,version:'playback-v26-pxxl-no-video-cache',discovery:discoveryHealth(),memoryMB:Math.round(process.memoryUsage().rss/1048576),uptimeSeconds:Math.round(process.uptime()),video,videoMode:'pxxl-proxy-no-cache',playbackProvider:process.env.PLAYBACK_PROVIDER==='stremverse'&&process.env.STREMVERSE_MANIFEST_URL?'stremverse':process.env.PLAYBACK_PROVIDER==='pengu'&&process.env.PENGU_MANIFEST_URL?'pengu':['cnc','easyplay'].includes(process.env.PLAYBACK_PROVIDER)&&process.env.CNC_MANIFEST_URL?process.env.PLAYBACK_PROVIDER:'flixnest',adminConfigured:Boolean(process.env.ADMIN_TOKEN),ffmpeg:true,configured:Boolean(process.env.IPTV_PLAYLIST_URL),features:['livescore','addon-fallback','daily-channels','xmltv-guide','supplemental-playlist','shared-restream','uncached-video-relay','scorezone-only-origin','4k-premium','hevc-filter','site-admin']},cors);return;}
+   send(res,200,{ok:true,relay:relayHealth,version:'playback-v26-pxxl-no-video-cache',discovery:discoveryHealth(),memoryMB:Math.round(process.memoryUsage().rss/1048576),uptimeSeconds:Math.round(process.uptime()),video,videoMode:'pxxl-proxy-no-cache',playbackProvider:process.env.PLAYBACK_PROVIDER==='stremverse'&&process.env.STREMVERSE_MANIFEST_URL?'stremverse':process.env.PLAYBACK_PROVIDER==='pengu'&&process.env.PENGU_MANIFEST_URL?'pengu':['cnc','easyplay'].includes(process.env.PLAYBACK_PROVIDER)&&process.env.CNC_MANIFEST_URL?process.env.PLAYBACK_PROVIDER:'flixnest',adminConfigured:Boolean(process.env.ADMIN_TOKEN),ffmpeg:true,configured:Boolean(process.env.IPTV_PLAYLIST_URL),features:['livescore','addon-fallback','daily-channels','cached-bitrate-screening','xmltv-guide','supplemental-playlist','shared-restream','uncached-video-relay','scorezone-only-origin','4k-premium','hevc-filter','site-admin']},cors);return;}
   if(url.pathname.startsWith('/restream/')){
    if(!['GET','HEAD'].includes(req.method)){send(res,405,{error:'Method not allowed'},cors);return;}
    const upstream=http.request({hostname:'127.0.0.1',port:restreamPort,path:req.url,method:req.method,headers:{...(origin?{Origin:origin}:{}),...(req.headers.range?{Range:req.headers.range}:{})}},response=>{res.writeHead(response.statusCode,response.headers);response.pipe(res);});
@@ -84,13 +86,13 @@ const publicServer=http.createServer(async(req,res)=>{
    const fixture=Object.fromEntries(url.searchParams);
    const allowedSports=new Set(['football','basketball','american-football','hockey','baseball','motor-sports','fight','tennis','rugby','golf','billiards','afl','darts','cricket','other']);
    if(!fixture.home||fixture.home.length>200||typeof fixture.away!=='string'||fixture.away.length>200||!allowedSports.has(fixture.sport)||!/^\d{13}$/.test(fixture.start||'')||String(fixture.eventId||'').length>250){send(res,400,{error:'Invalid fixture'},cors);return;}
-   send(res,200,await listDailyChannels(fixture),cors);return;
+   send(res,200,await listDailyChannels(fixture,{screenFeeds}),cors);return;
   }
   if(url.pathname==='/api/matches/playback'&&req.method==='POST'){
    let text='';for await(const chunk of req){text+=chunk;if(text.length>2048)throw Error('Request too large');}
    const {matchKey,channelId}=JSON.parse(text);
    if(!/^[a-f0-9]{24}$/.test(matchKey||'')||!/^[a-f0-9]{24}$/.test(channelId||'')){send(res,400,{error:'Invalid channel'},cors);return;}
-   send(res,200,await playDailyChannel(matchKey,channelId,await localPremiumAccess(req.headers)),cors);return;
+   send(res,200,await playDailyChannel(matchKey,channelId,await localPremiumAccess(req.headers),{screenFeeds}),cors);return;
   }
   if(url.pathname==='/api/tv/channels'&&req.method==='GET'){
    send(res,200,{channels:await listCncTvChannels()},cors);return;

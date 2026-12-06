@@ -1,0 +1,149 @@
+import {rebelMediaUrl} from './rebel-source.mjs';
+import {readFile,rename,writeFile} from 'node:fs/promises';
+import {join} from 'node:path';
+
+const freshMs=5*60000;
+const retentionMs=10*60000;
+const failureMs=30000;
+const qualityDay=time=>Math.floor((time+3600000)/86400000);
+const retained=(sample,time)=>sample&&(qualityDay(sample.checkedAt)===qualityDay(time)||time-sample.checkedAt<retentionMs);
+
+export async function loadMatchFeedScreen({dataRoot,now=Date.now,...options}){
+ const file=join(dataRoot,'match-feed-quality.json');
+ let initial=[];
+ try{
+  const saved=JSON.parse(await readFile(file,'utf8'));
+  if(saved.version===1&&Array.isArray(saved.samples))initial=saved.samples.slice(-1024).filter(entry=>
+   Array.isArray(entry)&&typeof entry[0]==='string'&&Number.isFinite(entry[1]?.checkedAt)&&
+   retained(entry[1],now())&&(entry[1].mbps===null||entry[1].mbps>0));
+ }catch{}
+ let scheduled=false,writes=Promise.resolve();
+ return createMatchFeedScreen({...options,now,initial,onChange:samples=>{
+  if(scheduled)return;
+  scheduled=true;
+  setImmediate(()=>{
+   scheduled=false;
+   const active=[...samples].filter(([,sample])=>retained(sample,now()));
+   writes=writes.then(async()=>{
+    await writeFile(file+'.tmp',JSON.stringify({version:1,samples:active}),{mode:0o600});
+    await rename(file+'.tmp',file);
+   }).catch(()=>{});
+  });
+ }});
+}
+
+async function readPrefix(response, limit) {
+ const reader=response.body?.getReader();
+ const chunks=[];
+ let remaining=limit;
+ try{
+  while(reader&&remaining>0){
+   const {value,done}=await reader.read();
+   if(done)break;
+   const chunk=Buffer.from(value.subarray(0,remaining));
+   chunks.push(chunk);remaining-=chunk.length;
+  }
+  return Buffer.concat(chunks);
+ }finally{await reader?.cancel().catch(()=>{});}
+}
+
+function transportBitrate(bytes) {
+ const start=bytes.findIndex((value,i)=>value===0x47&&bytes[i+188]===0x47&&bytes[i+376]===0x47);
+ if(start<0)return null;
+ const clocks=new Map();
+ for(let i=start;i+12<bytes.length;i+=188){
+  if(bytes[i]!==0x47||!(bytes[i+3]&0x20)||bytes[i+4]<7||!(bytes[i+5]&0x10))continue;
+  const pid=((bytes[i+1]&0x1f)<<8)|bytes[i+2];
+  const clock=(bytes.readUInt32BE(i+6)*2+(bytes[i+10]>>7))*300+((bytes[i+10]&1)<<8)+bytes[i+11];
+  const first=clocks.get(pid);
+  if(!first){clocks.set(pid,{offset:i,clock});continue;}
+  const elapsed=(clock-first.clock)/(27e6);
+  if(elapsed>=0.04)return (i-first.offset)*8/1e6/elapsed;
+ }
+ return null;
+}
+
+async function hlsBitrate(url,request) {
+ for(let depth=0;depth<4;depth++){
+  const response=await request(url);
+  const playlist=(await readPrefix(response,65536)).toString('utf8');
+  if(!playlist.startsWith('#EXTM3U')||/^#EXT-X-ENDLIST\s*$/m.test(playlist))return null;
+  const lines=playlist.split(/\r?\n/).map(line=>line.trim());
+  const variants=[],segments=[];
+  for(let i=0;i<lines.length-1;i++){
+   const next=lines[i+1];
+   if(!next||next.startsWith('#'))continue;
+   const bandwidth=lines[i].match(/^#EXT-X-STREAM-INF:.*?\bBANDWIDTH=(\d+)/);
+   const duration=lines[i].match(/^#EXTINF:([\d.]+)/);
+   if(bandwidth)variants.push({next,rate:Number(bandwidth[1])});
+   if(duration)segments.push({next,duration:Number(duration[1])});
+  }
+  const base=response.url||url;
+  const segment=segments.at(-2)||segments.at(-1);
+  if(segment){
+   const media=await request(new URL(segment.next,base).href,'bytes=0-4095');
+   const size=Number(media.status===206?media.headers.get('content-range')?.split('/').at(-1):media.headers.get('content-length'));
+   const type=media.headers.get('content-type')||'';
+   const bytes=await readPrefix(media,4096);
+   const isTs=bytes[0]===0x47&&bytes[188]===0x47;
+   const isMp4=/^(?:ftyp|styp|moof|sidx|emsg|mdat)$/.test(bytes.toString('ascii',4,8));
+   if((!isTs&&!isMp4)||/html|json/i.test(type)||playlist.includes('#EXT-X-BYTERANGE:'))return null;
+   return size>0&&segment.duration>0?size*8/1e6/segment.duration:null;
+  }
+  const variant=variants.sort((a,b)=>b.rate-a.rate)[0];
+  if(!variant)return null;
+  url=new URL(variant.next,base).href;
+ }
+ return null;
+}
+
+export function createMatchFeedScreen({fetchMedia,cncProxies=[],allocateCncProxy,now=Date.now,initial=[],onChange}){
+ const samples=new Map(initial),pending=new Map(),queue=[];
+ let active=0;
+ function recordSample(url,mbps){
+  samples.delete(url);
+  samples.set(url,{mbps,checkedAt:now()});
+  while(samples.size>1024)samples.delete(samples.keys().next().value);
+  onChange?.(samples);
+ }
+ async function probe(url){
+  const isTransport=Boolean(rebelMediaUrl(url));
+  const lease=isTransport?undefined:allocateCncProxy?.(url,{probe:true});
+  const dispatcher=lease?cncProxies[lease.index]:undefined;
+  try{
+   const signal=AbortSignal.timeout(12000);
+   const request=(value,range)=>fetchMedia(value,0,{dispatcher,range,signal,stream:true,localTestMedia:!isTransport});
+   if(!isTransport)return await hlsBitrate(url,request);
+   return transportBitrate(await readPrefix(await request(url),256*1024));
+  }finally{lease?.release();}
+ }
+ function drain(){
+  while(active<4&&queue.length){
+   const url=queue.shift();
+   const previous=samples.get(url);
+   active++;
+   void probe(url).catch(()=>null).then(mbps=>{
+    if(samples.get(url)===previous)recordSample(url,mbps);
+   }).finally(()=>{pending.delete(url);active--;drain();});
+  }
+ }
+ function screen(channels,{startChecks=false,daily=false}={}){
+  const screened=[];
+  let checking=false,hasBaseline=true;
+  for(const channel of channels){
+   const sample=samples.get(channel.url);
+   const time=now(),age=sample?time-sample.checkedAt:Infinity;
+   hasBaseline&&=Boolean(retained(sample,time));
+   if(sample?.mbps>0&&retained(sample,time))screened.push({...channel,bitrateMbps:Number(sample.mbps.toFixed(2))});
+   if(daily?sample&&qualityDay(sample.checkedAt)===qualityDay(time):age<(sample?.mbps>0?freshMs:failureMs))continue;
+   if(startChecks&&!pending.has(channel.url)&&pending.size<96){
+    pending.set(channel.url,true);queue.push(channel.url);
+   }
+   checking ||= startChecks||pending.has(channel.url);
+  }
+  drain();
+  return {checking:checking&&(daily||!(hasBaseline&&screened.length)),channels:screened.sort((a,b)=>a.bitrateMbps-b.bitrateMbps)};
+ }
+ screen.markUnavailable=url=>{if(url)recordSample(url,null);};
+ return screen;
+}

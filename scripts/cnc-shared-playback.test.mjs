@@ -10,6 +10,9 @@ test('retired shared mode stays on the Pxxl HLS proxy and never opens Worker or 
  const original=globalThis.fetch,systemClock=Date.now;let internal=0,shared=0;
  globalThis.fetch=async(value,options)=>{
   const url=String(value);
+  if(url.endsWith('/manifest.json')&&url.startsWith('https://flixnest.app/'))return Response.json({catalogs:[{type:'tv',id:'essential-live-events'}]});
+  if(url.includes('/catalog/tv/essential-live-events/'))return Response.json({metas:[{id:'essential:test',name:'Test Home vs Test Away'}]});
+  if(url.includes('/stream/tv/essential%3Atest.json'))return Response.json({streams:[{title:'UK: TEST CHANNEL HD',url:'https://must-not-open.test/play.m3u8'}]});
   if(url.includes('/catalog/tv/cnc_ClownIPTV_tv/'))return Response.json({metas:[{id:'cnc:'+Buffer.from('ClownIPTV::'+JSON.stringify({name:'UK| TEST CHANNEL HD',url:'https://sxcce.dpdns.org/live/123.m3u8'})).toString('base64')}]});
   if(url==='https://thedaddy.pk/'){
    const date=new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/London',weekday:'long',day:'numeric',month:'short',year:'numeric'}).format(new Date());

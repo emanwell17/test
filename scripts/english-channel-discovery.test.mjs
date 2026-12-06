@@ -10,6 +10,7 @@ test('different games discover English broadcasters and incomplete nonempty list
  const original=globalThis.fetch,originalNow=Date.now;let time=originalNow(),sky3Calls=0;
  Date.now=()=>time;
  const start=new Date().setUTCHours(12,0,0,0);
+ time=start;
  const fixtures=[{home:'Manchester City',away:'Leeds United',sport:'football',start},{home:'Newcastle United',away:'Manchester United',sport:'football',start}];
  const meta=(id,name)=>({id:'pp-live:pengutv~a1_'+id,name});
  globalThis.fetch=async value=>{
