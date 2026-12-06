@@ -288,16 +288,34 @@ export async function configuredChannels(fixture,channels,{playlist=adminPlaylis
  const result=[...entries.values()].filter(channel=>rules[channel.id]?.enabled!==false&&!excludedCodec(channel)).map(channel=>streamTier({...channel,...(typeof rules[channel.id]?.locked==='boolean'?{adminLocked:rules[channel.id].locked}:{})}));
  return orderChannels(result,(settings.streamOrder?.[fixtureIdentity(fixture)]||[]).map(id=>aliases.get(id)||id));
 }
-function playbackAvailableAt(fixture){
+function scheduledKickoff(fixture){
  const start=Number(fixture.start);
  if(!Number.isFinite(start)||start<=0||fixture.unknownStart===true||fixture.unknownStart==='true'||
-   fixture.eventId?.startsWith('leaf:'))return null;
- const opensAt=start-10*60000;
+   String(fixture.eventId||'').startsWith('leaf:'))return null;
+ return start;
+}
+const streamLeadTime=10*60000;
+function playbackAvailableAt(fixture){
+ const start=scheduledKickoff(fixture);
+ const opensAt=start===null?null:start-streamLeadTime;
  return opensAt>Date.now()?opensAt:null;
+}
+const finishedFixtures=new Set();
+const terminalMatchStatuses=new Set(['ft','aet','ap','finished','ended','full time','canceled','cancelled','abandoned','postponed','ppd','abd','can']);
+const isTerminalMatchStatus=status=>terminalMatchStatuses.has(String(status||'').trim().toLowerCase());
+const matchHasEnded=fixture=>isTerminalMatchStatus(fixture.status)||finishedFixtures.has(fixtureIdentity(fixture));
+function rememberFinishedMatch(fixture){
+ finishedFixtures.add(fixtureIdentity(fixture));
+ while(finishedFixtures.size>4096)finishedFixtures.delete(finishedFixtures.values().next().value);
 }
 export async function listDailyChannels(fixture,{includeUnreleased=false}={}){
  const settings=await adminSettings();
  if(fixtureDisabled(fixture,settings))return {channels:[],match:null,complete:true};
+ await load();
+ const saved=database.matches[fixtureKey(fixture)];
+ if(!includeUnreleased&&(matchHasEnded(fixture)||saved?.streamEnded||saved&&matchHasEnded(saved.fixture))){
+  return {key:fixtureKey(fixture),channels:[],match:saved?.match||null,complete:true,eventEnded:true};
+ }
  const result=await automaticDailyChannels(fixture);
  const record=database.matches[result.key];
  const opensAt=playbackAvailableAt(record?.fixture||fixture);
@@ -498,8 +516,9 @@ export function invalidateDailyPlayback(channelId,sourceUrl){
 }
 export async function playDailyChannel(matchKey,channelId,access=null){
  await load();const record=database.matches[matchKey];
+ if(record&&(record.streamEnded||matchHasEnded(record.fixture)))throw Object.assign(Error('This event has ended.'),{status:410});
  const opensAt=record&&playbackAvailableAt(record.fixture);
- if(opensAt)throw Object.assign(Error('Streams will be available 10 minutes before the game.'),{status:425,playbackAvailableAt:opensAt});
+ if(opensAt)throw Object.assign(Error('Streams open 10 minutes before kickoff.'),{status:425,playbackAvailableAt:opensAt});
  const cached=recordMatchesSource(record)?record?.channels||[]:[];
  const channels=record&&(rebelSport(record.fixture.sport)?cached:prioritizeChannels(cached));
  const reference=record&&matchChannelLineup(await configuredChannels(record.fixture,channels)).find(c=>c.id===channelId);
@@ -519,10 +538,46 @@ export async function playDailyChannel(matchKey,channelId,access=null){
  }
  return {...session,id:reference.id,name:reference.name,locked:streamTier(reference).locked};
 }
+export async function refreshMatchEndings(){
+ await load();
+ const now=Date.now(),groups=new Map();
+ for(const record of Object.values(database.matches)){
+  const fixture=record.fixture,start=scheduledKickoff(fixture),slug=sports[fixture.sport];
+  if(!slug||!start||start>now||now-start>86400000||record.streamEnded||!record.channels?.length)continue;
+  const date=new Date(start).toISOString().slice(0,10).replaceAll('-','');
+  const key=`${slug}/${date}`;
+  if(!groups.has(key))groups.set(key,{sport:fixture.sport,records:[]});
+  groups.get(key).records.push(record);
+ }
+ let changed=false;
+ const settings=await adminSettings();
+ const locations=[...groups.entries()];
+ for(let offset=0;offset<locations.length;offset+=3){
+  await Promise.all(locations.slice(offset,offset+3).map(async([key,{sport,records}])=>{
+   const feed=await get(`https://prod-cdn-public-api.livescore.com/v1/api/app/date/${key}/0.0?locale=en&MD=1`).catch(()=>null);
+   if(!feed)return;
+   const ended=new Set(normalizeLiveScore(feed,sport,settings).filter(event=>isTerminalMatchStatus(event.status)).map(event=>fixtureIdentity(event)));
+   for(const record of records){
+    if(!ended.has(fixtureIdentity(record.fixture)))continue;
+    rememberFinishedMatch(record.fixture);record.streamEnded=true;changed=true;
+   }
+  }));
+ }
+ if(changed)await save();
+}
 export function startDailyPreparation(){
  void prepareDailyChannels().catch(()=>{});
  timer=setInterval(()=>{void prepareDailyChannels().catch(()=>{});},5*60000);timer.unref();
- return ()=>clearInterval(timer);
+ let refreshingEndings=false;
+ const endings=async()=>{
+  if(refreshingEndings)return;
+  refreshingEndings=true;
+  try{await refreshMatchEndings();}catch{}finally{refreshingEndings=false;}
+ };
+ const endingsTimer=setInterval(endings,60000);
+ endingsTimer.unref();
+ void endings();
+ return ()=>{clearInterval(timer);clearInterval(endingsTimer);};
 }
 
 

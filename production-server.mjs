@@ -107,6 +107,7 @@ const publicServer=http.createServer(async(req,res)=>{
   send(res,404,{error:'Not found'},cors);
  }catch(error){
   if(error.status===425){send(res,425,{error:error.message,playbackAvailableAt:error.playbackAvailableAt},cors);return;}
+  if(error.status===410){send(res,410,{error:error.message,eventEnded:true},cors);return;}
   send(res,error.status===403?403:error.status===404?404:502,{error:error.status===403?'Premium required':error.status===404?'Channel unavailable':'Service temporarily unavailable'},cors);
  }
 });
