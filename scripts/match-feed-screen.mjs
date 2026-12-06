@@ -63,8 +63,8 @@ function transportBitrate(bytes) {
  return null;
 }
 
-async function hlsBitrate(url,request) {
- for(let depth=0;depth<4;depth++){
+async function hlsBitrate(url,request,depth=0) {
+  if(depth>=4)return null;
   const response=await request(url);
   const playlist=(await readPrefix(response,65536)).toString('utf8');
   if(!playlist.startsWith('#EXTM3U')||/^#EXT-X-ENDLIST\s*$/m.test(playlist))return null;
@@ -90,11 +90,11 @@ async function hlsBitrate(url,request) {
    if((!isTs&&!isMp4)||/html|json/i.test(type)||playlist.includes('#EXT-X-BYTERANGE:'))return null;
    return size>0&&segment.duration>0?size*8/1e6/segment.duration:null;
   }
-  const variant=variants.sort((a,b)=>b.rate-a.rate)[0];
-  if(!variant)return null;
-  url=new URL(variant.next,base).href;
- }
- return null;
+  for(const variant of variants.sort((a,b)=>a.rate-b.rate).slice(0,3)){
+   const bitrate=await hlsBitrate(new URL(variant.next,base).href,request,depth+1).catch(()=>null);
+   if(bitrate>0)return bitrate;
+  }
+  return null;
 }
 
 export function createMatchFeedScreen({fetchMedia,cncProxies=[],allocateCncProxy,now=Date.now,initial=[],onChange}){

@@ -48,6 +48,25 @@ test('match screening measures small samples, omits a 502 and keeps the three lo
  assert(!screen(feeds).channels.some(channel=>channel.id==='slow'));
 });
 
+test('a master playlist can use a healthy lower-bitrate variant without listing a failed feed',async()=>{
+ const url='https://sxcce.dpdns.org/live/123.m3u8';
+ const calls=[];
+ const screen=createMatchFeedScreen({fetchMedia:async(value)=>{
+  const path=new URL(value).pathname;
+  calls.push(path);
+  if(path.endsWith('/123.m3u8'))return new Response('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=7000000\nlarge.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=1000000\nsmall.m3u8\n');
+  if(path.endsWith('/small.m3u8'))return new Response('#EXTM3U\n#EXTINF:8,\nsmall.ts\n');
+  if(path.endsWith('/large.m3u8'))throw Object.assign(Error('Bad gateway'),{status:502});
+  const bytes=Buffer.alloc(400);bytes[0]=bytes[188]=0x47;
+  return new Response(bytes,{status:206,headers:{'Content-Range':'bytes 0-399/1000000'}});
+ }});
+ const feeds=[{id:'adaptive',url}];
+ screen(feeds,{startChecks:true});
+ for(let i=0;i<20&&screen(feeds).checking;i++)await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(screen(feeds).channels[0]?.bitrateMbps,1);
+ assert.deepEqual(calls,['/live/123.m3u8','/live/small.m3u8','/live/small.ts']);
+});
+
 test('IPTV Sports bitrate uses transport timestamps and leaves the Webshare pool idle',async()=>{
  const packetCount=201;
  const bytes=Buffer.alloc(packetCount*188);
