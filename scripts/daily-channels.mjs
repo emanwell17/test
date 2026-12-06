@@ -276,11 +276,22 @@ export async function configuredChannels(fixture,channels,{playlist=adminPlaylis
  const result=[...entries.values()].filter(channel=>rules[channel.id]?.enabled!==false&&!excludedCodec(channel)).map(channel=>streamTier({...channel,...(typeof rules[channel.id]?.locked==='boolean'?{adminLocked:rules[channel.id].locked}:{})}));
  return orderChannels(result,(settings.streamOrder?.[fixtureIdentity(fixture)]||[]).map(id=>aliases.get(id)||id));
 }
-export async function listDailyChannels(fixture){
+function playbackAvailableAt(fixture){
+ const start=Number(fixture.start);
+ if(!Number.isFinite(start)||start<=0||fixture.unknownStart===true||fixture.unknownStart==='true'||
+   fixture.eventId?.startsWith('leaf:'))return null;
+ const opensAt=start-10*60000;
+ return opensAt>Date.now()?opensAt:null;
+}
+export async function listDailyChannels(fixture,{includeUnreleased=false}={}){
  const settings=await adminSettings();
  if(fixtureDisabled(fixture,settings))return {channels:[],match:null,complete:true};
  const result=await automaticDailyChannels(fixture);
  const record=database.matches[result.key];
+ const opensAt=playbackAvailableAt(record?.fixture||fixture);
+ if(!includeUnreleased&&opensAt){
+  return {...result,channels:[],complete:true,waitingForEvent:true,playbackAvailableAt:opensAt};
+ }
  if(record)record.fixture={...record.fixture,...fixture};
  const guide=guideChannels(fixture,await loadRebel());
  const combined=[...new Map([...(record?.channels||[]),...guide].map(c=>[c.id,c])).values()];
@@ -472,6 +483,8 @@ export function invalidateDailyPlayback(channelId,sourceUrl){
 }
 export async function playDailyChannel(matchKey,channelId,access=null){
  await load();const record=database.matches[matchKey];
+ const opensAt=record&&playbackAvailableAt(record.fixture);
+ if(opensAt)throw Object.assign(Error('Streams will be available 10 minutes before the game.'),{status:425,playbackAvailableAt:opensAt});
  const reference=record&&(await configuredChannels(record.fixture,record.channels||[])).find(c=>c.id===channelId);
  if(!reference || excludedCodec(reference))throw Error('Unknown channel');
  if(streamTier(reference).locked && (!access?.premium || access.expiresAt<=Date.now())){const error=Error('Premium required');error.status=403;throw error;}

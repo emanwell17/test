@@ -7,7 +7,7 @@ test('retired shared mode stays on the Pxxl HLS proxy and never opens Worker or 
  process.env.PLAYBACK_PROVIDER='cnc';
  const directory=await mkdtemp(join(tmpdir(),'cnc-shared-'));
  Object.assign(process.env,{SCOREZONE_DATA_DIR:directory,SCOREZONE_MANAGED_BACKEND:'true',SCOREZONE_VIDEO_MODE:'shared',CNC_MANIFEST_URL:'https://cncverse.dpdns.org/u/'+('c'.repeat(32))+'/manifest.json',IPTV_PLAYLIST_URL:'https://live.flixnest.app/u/test.strong/live/playlist.m3u8',SESSION_API_KEY:'test-only',PLAYBACK_RELAY_ORIGIN:'https://scorezone-cache-relay-test.scorezone.workers.dev',PLAYBACK_RELAY_API_KEY:'not-used'});
- const original=globalThis.fetch;let internal=0,shared=0;
+ const original=globalThis.fetch,systemClock=Date.now;let internal=0,shared=0;
  globalThis.fetch=async(value,options)=>{
   const url=String(value);
   if(url.includes('/catalog/tv/cnc_ClownIPTV_tv/'))return Response.json({metas:[{id:'cnc:'+Buffer.from('ClownIPTV::'+JSON.stringify({name:'UK| TEST CHANNEL HD',url:'https://sxcce.dpdns.org/live/123.m3u8'})).toString('base64')}]});
@@ -23,11 +23,12 @@ test('retired shared mode stays on the Pxxl HLS proxy and never opens Worker or 
  try{
   const {listDailyChannels,playDailyChannel}=await import('./daily-channels.mjs');
   const fixture={home:'Test Home',away:'Test Away',sport:'football',start:new Date().setUTCHours(12,0,0,0)};
+  Date.now=()=>fixture.start;
   let result=await listDailyChannels(fixture);
   for(let i=0;i<100&&!result.complete;i++){await new Promise(resolve=>setTimeout(resolve,5));result=await listDailyChannels(fixture);}
   assert.equal(result.channels.length,1);
   const viewers=await Promise.all(Array.from({length:100},()=>playDailyChannel(result.key,result.channels[0].id)));
   assert(viewers.every(reply=>reply.url.startsWith('https://testscore.pxxl.pro/hls/')));
   assert.equal(internal,1);assert.equal(shared,0);
- }finally{globalThis.fetch=original;await rm(directory,{recursive:true,force:true,maxRetries:3});}
+ }finally{globalThis.fetch=original;Date.now=systemClock;await rm(directory,{recursive:true,force:true,maxRetries:3});}
 });

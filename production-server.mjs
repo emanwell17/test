@@ -68,7 +68,7 @@ const publicServer=http.createServer(async(req,res)=>{
   }
   if(url.pathname==='/api/site-settings'||url.pathname.startsWith('/api/admin/site/')){
    let body='';if(req.method==='POST')for await(const chunk of req){body+=chunk;if(body.length>16000)throw Error('Request too large');}
-   const response=await adminApi(new Request(url,{method:req.method,headers:req.headers,...(req.method==='POST'?{body}:{})}),{playlist:adminPlaylist,listChannels:listDailyChannels,eventChannels:adminEventChannels,cncProxyPicker});
+   const response=await adminApi(new Request(url,{method:req.method,headers:req.headers,...(req.method==='POST'?{body}:{})}),{playlist:adminPlaylist,listChannels:fixture=>listDailyChannels(fixture,{includeUnreleased:true}),eventChannels:adminEventChannels,cncProxyPicker});
    send(res,response.status,await response.json(),cors);return;
   }
   if(url.pathname==='/healthz'){
@@ -105,7 +105,10 @@ const publicServer=http.createServer(async(req,res)=>{
   if(url.pathname==='/api/sessions'||url.pathname.startsWith('/hls/')){await relay(req,res);return;}
   if(url.pathname==='/'&&req.method==='GET'){res.writeHead(200,{'Content-Type':'text/plain','Cache-Control':'no-store'});res.end('ScoreZone catalog and shared restream backend');return;}
   send(res,404,{error:'Not found'},cors);
- }catch(error){send(res,error.status===403?403:error.status===404?404:502,{error:error.status===403?'Premium required':error.status===404?'Channel unavailable':'Service temporarily unavailable'},cors);}
+ }catch(error){
+  if(error.status===425){send(res,425,{error:error.message,playbackAvailableAt:error.playbackAvailableAt},cors);return;}
+  send(res,error.status===403?403:error.status===404?404:502,{error:error.status===403?'Premium required':error.status===404?'Channel unavailable':'Service temporarily unavailable'},cors);
+ }
 });
 publicServer.requestTimeout=90000;publicServer.headersTimeout=15000;
 publicServer.listen(Number(process.env.PORT||3000),localFrontendOrigin?'127.0.0.1':'0.0.0.0',()=>console.log('ScoreZone production backend ready'));

@@ -7,7 +7,7 @@ test('site uses DaddyLive broadcasters only, preserving manual additions and sha
  process.env.CNC_MANIFEST_URL='https://cncverse.dpdns.org/u/'+('a'.repeat(32))+'/manifest.json';
  process.env.IPTV_PLAYLIST_URL='https://live.flixnest.app/u/fixture.strong/live/playlist.m3u8';
  process.env.ADMIN_TOKEN='isolated-admin';process.env.SESSION_API_KEY='isolated-test-key';delete process.env.PLAYBACK_RELAY_ORIGIN;
- const original=globalThis.fetch,calls=[];
+ const original=globalThis.fetch,systemClock=Date.now,calls=[];
  const channel=(id,name)=>({id:'cnc:'+Buffer.from('ClownIPTV::'+JSON.stringify({name,url:`https://sxcce.dpdns.org/live/${id}.m3u8`})).toString('base64'),name});
  globalThis.fetch=async(url,options)=>{
   calls.push(String(url));
@@ -23,10 +23,25 @@ test('site uses DaddyLive broadcasters only, preserving manual additions and sha
  try{
   const {listDailyChannels,playDailyChannel}=await import('./daily-channels.mjs');
   const fixture={home:'Velez Sarsfield',away:'Independiente',sport:'football',start:new Date().setUTCHours(12,0,0,0)};
-  const cold=await listDailyChannels(fixture);assert.equal(cold.complete,false);
+  Date.now=()=>fixture.start;
+  const cold=await listDailyChannels(fixture,{includeUnreleased:true});assert.equal(cold.complete,false);
   let result=cold;
-  for(let attempt=0;attempt<100&&!result.complete;attempt++){await new Promise(resolve=>setTimeout(resolve,5));result=await listDailyChannels(fixture);}
+  for(let attempt=0;attempt<100&&!result.complete;attempt++){await new Promise(resolve=>setTimeout(resolve,5));result=await listDailyChannels(fixture,{includeUnreleased:true});}
   assert.equal(result.channels.length,8);assert.equal(result.channels[0].name,'HR: ARENA SPORT 1 HD');assert.equal(result.channels[0].url,undefined);
+  const clock=Date.now;
+  const opensAt=fixture.start-10*60000;
+  try{
+   Date.now=()=>opensAt-1;
+   const waiting=await listDailyChannels(fixture);
+   assert.equal(waiting.playbackAvailableAt,opensAt);
+   assert.deepEqual(waiting.channels,[]);
+   assert.equal((await listDailyChannels(fixture,{includeUnreleased:true})).channels.length,8);
+   await assert.rejects(playDailyChannel(result.key,result.channels[0].id),
+    error=>error.status===425&&error.playbackAvailableAt===opensAt);
+   assert(!calls.some(url=>url.endsWith('/api/sessions')));
+   Date.now=()=>opensAt;
+   assert.equal((await listDailyChannels(fixture)).channels.length,8);
+  }finally{Date.now=clock;}
   const count=calls.length;
   const originalNow=Date.now;const later=originalNow()+11*60000;Date.now=()=>later;
   try{await Promise.all(Array.from({length:20},()=>listDailyChannels(fixture)));assert.equal(calls.length,count);}finally{Date.now=originalNow;}
@@ -38,5 +53,5 @@ test('site uses DaddyLive broadcasters only, preserving manual additions and sha
   const updated=await listDailyChannels(fixture);assert.equal(updated.channels.length,9);assert(updated.channels.some(c=>c.id===ninth.id));
   const played=await playDailyChannel(result.key,result.channels[0].id);assert(played.url.includes('/hls/cnc-ticket/'));
   assert(!calls.some(url=>url.includes('flixnest')||url.startsWith('https://sxcce.dpdns.org')),'no Flixnest matching or unselected video requests');
- }finally{globalThis.fetch=original;await rm(directory,{recursive:true,force:true});}
+ }finally{globalThis.fetch=original;Date.now=systemClock;await rm(directory,{recursive:true,force:true,maxRetries:3});}
 });
