@@ -62,3 +62,6 @@ test('DaddyLive-only mode excludes provider event guesses and supports fight bro
  const events=[{name:'Test Home vs Test Away',sport:'fight',timestamp:fixture.start,channels:[{name:'TNT Sports 1 UK'}]}];
  assert.deepEqual(prepareFixture(fixture,events,index,{eventFallback:false}).channels.map(c=>c.id),['broadcast']);
 });
+test('Premier League lineup chooses low-bitrate English feeds and excludes other languages',async()=>{
+ const {premierEnglishChannels,matchChannelLineup}=await import('./daily-channel-core.mjs');const fixture={sport:'football',competition:'Premier League',country:'England'};const channels=[{id:'spanish',name:'US: UNIVERSO SD',bitrateMbps:0.5},{id:'french',name:'CA: RDS',bitrateMbps:0.6},{id:'uk',name:'UK: SKY SPORTS MAIN EVENT SD',bitrateMbps:1.6},{id:'us',name:'US: USA NETWORK HD',bitrateMbps:1.7},{id:'premium',name:'NZ: SKY SPORT 3 UHD',locked:true,bitrateMbps:3.1},{id:'australia',name:'AU: STAN SPORT BG 27',bitrateMbps:2}];assert.deepEqual(matchChannelLineup(premierEnglishChannels(fixture,channels)).map(c=>c.id),['uk','us','premium']);assert.equal(premierEnglishChannels({...fixture,competition:'LaLiga'},channels),channels);
+});

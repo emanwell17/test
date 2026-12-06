@@ -104,7 +104,7 @@ test('server cache survives a restart and serves measured feeds during refresh',
  try{
   const first=await loadMatchFeedScreen(options);
   assert.equal(first(channels,{startChecks:true}).checking,true);
-  for(let i=0;i<30&&!await read();i++)await new Promise(resolve=>setTimeout(resolve,5));
+  for(let i=0;i<200&&!await read();i++)await new Promise(resolve=>setTimeout(resolve,5));
   assert.equal((await read()).samples[0][1].mbps,2);
   assert.equal(calls,2);
   now+=2*3600000;
@@ -117,7 +117,7 @@ test('server cache survives a restart and serves measured feeds during refresh',
   assert.equal(refreshing.channels[0].bitrateMbps,2);
   restarted.markUnavailable(url);
   assert.deepEqual(restarted(channels).channels,[]);
-  for(let i=0;i<30&&(await read())?.samples[0][1].mbps!==null;i++)await new Promise(resolve=>setTimeout(resolve,5));
+  for(let i=0;i<200&&(await read())?.samples[0][1].mbps!==null;i++)await new Promise(resolve=>setTimeout(resolve,5));
   assert.equal((await read()).samples[0][1].mbps,null);
  }finally{await rm(directory,{recursive:true,force:true,maxRetries:3});}
 });

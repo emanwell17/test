@@ -83,3 +83,12 @@ test('Clown own event search accepts both teams and hyphens but rejects other op
  const {matchingCncFixtureChannels}=await import('./cnc-source.mjs');const game={home:'Genoa',away:'Torino',sport:'football',start:Date.UTC(2026,11,6,11,30)};const channels=[{id:'a',name:'ES: DAZN 17 [Genoa - Torino | Serie A (2026-12-06 11:30:00)]'},{id:'b',name:'US: PRIME 34 [Genoa vs Torino (2026-12-06 11:13:00)]'},{id:'c',name:'US: PRIME 35 [Genoa vs Torino (2026-11-06 11:13:00)]'},{id:'d',name:'US: PRIME 36 [Genoa vs Milan (2026-12-06 11:13:00)]'}];
  assert.deepEqual(matchingCncFixtureChannels(game,channels).map(c=>c.id),['a','b']);
 });
+
+test('Burnley short opponent labels and dedicated Championship feed all match the fixture',async()=>{
+ const {matchingCncFixtureChannels}=await import('./cnc-source.mjs');const fixture={home:'Burnley',away:'Preston North End',sport:'football',start:Date.UTC(2026,11,6,12)};
+ const channels=['UK: CHAMPIONSHIP : BURNLEY','US: PRIME US 046 [Burnley vs. Preston North End (2026-12-06 11:43:00)]','CA: PRIME CA 007 [Burnley vs. Preston (2026-12-06 06:50:00)]','MX: DISNEY+ 024 [Championship de Inglaterra - Burnley vs. Preston North End (2026-12-06 11:50:00)]','BR: DISNEY+ 006 [Championship de Inglaterra - Burnley vs. Preston North End (2026-12-06 11:50:00)]'].map((name,id)=>({name,id}));assert.equal(matchingCncFixtureChannels(fixture,channels).length,5);
+});
+test('numbered PPV slots cannot match a different event in the same provider',async()=>{
+ const {matchingCncChannels}=await import('./cnc-source.mjs');const fixture={home:'Newcastle United',away:'Sunderland',sport:'football',start:Date.UTC(2026,11,6,14)};const channels=[{id:'wrong',name:'AU: STAN SPORT BG 07 [Bournemouth v Hull City Premier League (2026-12-06 01:50:50)]'},{id:'right',name:'AU: STAN SPORT BG 27 [Newcastle v Sunderland Premier League (2026-12-07 00:00:50)]'},{id:'sky',name:'UK: SKY SPORTS MAIN EVENT HD'}];
+ assert.deepEqual(matchingCncChannels(['AU: STAN 07'],channels,{fixture}),[]);assert.deepEqual(matchingCncChannels(['AU: STAN 27'],channels,{fixture}).map(c=>c.id),['right']);assert.deepEqual(matchingCncChannels(['UK: SKY SPORTS MAIN EVENT'],channels,{fixture}).map(c=>c.id),['sky']);
+});

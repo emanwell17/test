@@ -40,3 +40,8 @@ Rebel's continuous MPEG-TS feeds are opened only on selection by the existing bo
 
 
 Playback now uses only the Pxxl backend. Legacy PLAYBACK_RELAY_ORIGIN and PLAYBACK_RELAY_API_KEY values are ignored. Production video relay caching and prefetching are disabled, and video responses use Cache-Control: no-store. Daily catalog/guide/channel metadata remains cached. Continuous MPEG-TS sources still require temporary HLS output segments for browser playback.
+
+
+### Current automatic matching policy
+
+Automatic broadcaster matching uses only DaddyLive, then resolves its named channels in Clown IPTV. Flixnest matching and independent Clown event fallback are disabled. Bitrate screening, low-Mbps ranking, the three-channel lineup, Premium rules and manual admin additions remain enabled.

@@ -13,6 +13,15 @@ export function prioritizeChannels(channels) {
   const priority = channel => {const region=channelIdentity(channel.name).region;return /^(?:us|uk)$/.test(region)?0:/^(?:nz|au|ie|ca)$/.test(region)?1:2;};
   return [...channels].sort((a,b) => priority(a)-priority(b));
 }
+export function premierEnglishChannels(fixture,channels){
+ if(fixture.sport!=='football'||!/^premier league$/i.test(fixture.competition||'')||!/^(?:england|uk)?$/i.test(fixture.country||''))return channels;
+ return channels.filter(channel=>{
+  const name=String(channel.name).normalize('NFKC');
+  if(/\b(?:universo|telemundo|univision|tudn|rds|tva|espanol|español|spanish|francais|français|french)\b/i.test(name))return false;
+  const region=channelIdentity(name).region;
+  return /^(?:uk|us|ca|au|nz|ie)$/.test(region)||/\bhub premier\b/i.test(name)||/^en(?:g|glish)?$/i.test(channel.language||'');
+ });
+}
 export function matchChannelLineup(channels) {
  const byBitrate=(a,b)=>(a.bitrateMbps??Infinity)-(b.bitrateMbps??Infinity);
  const ordered=[...channels].sort(byBitrate);

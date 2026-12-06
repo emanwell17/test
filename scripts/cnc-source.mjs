@@ -36,12 +36,17 @@ export function cncChannels(metas){
  }catch{}
  return [...result.values()];
 }
-export function matchingCncChannels(names,channels){
- const normalize=value=>channelIdentity(canonicalCncName(value).replace(/\s*\[[^\]]+\]\s*$/g,'').replace(/^AU:\s*STAN(?: SPORT)?(?: BG)?\s*0*(\d+)\b/i,'AU: STAN SPORT $1').replace(/^(UK:\s*EPL)\s*:\s*/i,'$1 ').replace(/\bARENA\s+(\d+)\s+PREMIUM\b/gi,'ARENA PREMIUM $1').replace(/\s*·\s*(?:LIVE|HD|UHD|FHD)\s*$/i,'').replace(/\s*\[(?:BK|BACKUP)\]/gi,'').replace(/\bBACKUP\b/gi,''));
+export function cncChannelFitsFixture(channel,fixture){
+ if(!fixture)return true;
+ const titles=[...String(channel.name).matchAll(/\[([^\]]+)\]/g)].map(m=>m[1]).filter(title=>/\s(?:vs?\.?|versus|at)\s|\s-\s|\b20\d{2}-\d{2}-\d{2}\b|grand prix|formula|qualifying/i.test(title));
+ return !titles.length||titles.some(name=>matchingFlixEvent({name},fixture));
+}
+export function matchingCncChannels(names,channels,{fixture}={}){
+ const normalize=value=>channelIdentity(canonicalCncName(value).replace(/\s*\[[^\]]+\]\s*$/g,'').replace(/^AU:\s*STAN(?: SPORT)?(?: BG)?\s*0*(\d+)\b/i,'AU: STAN SPORT $1').replace(/^(UK:\s*(?:EPL|CHAMPIONSHIP))\s*:\s*/i,'$1 ').replace(/\bARENA\s+(\d+)\s+PREMIUM\b/gi,'ARENA PREMIUM $1').replace(/\s*·\s*(?:LIVE|HD|UHD|FHD)\s*$/i,'').replace(/\s*\[(?:BK|BACKUP)\]/gi,'').replace(/\bBACKUP\b/gi,''));
  const selected=new Map(),groups=[];
  for(const wanted of names){
   const a=normalize(wanted);
-  const candidates=channels.filter(entry=>a.name&&normalize(entry.name).name===a.name);
+  const candidates=channels.filter(entry=>a.name&&normalize(entry.name).name===a.name&&cncChannelFitsFixture(entry,fixture));
   const regions=new Set(candidates.map(entry=>normalize(entry.name).region));
   groups.push(candidates.filter(entry=>{const b=normalize(entry.name);return (a.region&&a.region===b.region)||(!a.region&&regions.size===1);}));
  }
