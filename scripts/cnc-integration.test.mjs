@@ -40,7 +40,9 @@ test('site uses DaddyLive broadcasters only, preserving manual additions and sha
     error=>error.status===425&&error.playbackAvailableAt===opensAt);
    assert(!calls.some(url=>url.endsWith('/api/sessions')));
    Date.now=()=>opensAt;
-   assert.equal((await listDailyChannels(fixture)).channels.length,8);
+   const lineup=(await listDailyChannels(fixture)).channels;
+   assert.equal(lineup.length,3);
+   assert.deepEqual(lineup.map(channel=>channel.locked),[false,false,true]);
   }finally{Date.now=clock;}
   const count=calls.length;
   const originalNow=Date.now;const later=originalNow()+11*60000;Date.now=()=>later;
@@ -50,7 +52,9 @@ test('site uses DaddyLive broadcasters only, preserving manual additions and sha
   const ninth=(await adminPlaylist()).find(c=>c.name==='HR: ARENA SPORT 9 HD');
   const response=await adminApi(new Request('https://backend.test/api/admin/site/change',{method:'POST',headers:{Authorization:'Bearer isolated-admin','Content-Type':'application/json'},body:JSON.stringify({...fixture,action:'stream',channelId:ninth.id,enabled:true})}),{playlist:adminPlaylist,listChannels:listDailyChannels});
   assert.equal(response.status,200);
-  const updated=await listDailyChannels(fixture);assert.equal(updated.channels.length,9);assert(updated.channels.some(c=>c.id===ninth.id));
+  const updated=await listDailyChannels(fixture,{includeUnreleased:true});assert.equal(updated.channels.length,9);assert(updated.channels.some(c=>c.id===ninth.id));
+  await assert.rejects(playDailyChannel(result.key,ninth.id),/Unknown channel/);
+  await assert.rejects(playDailyChannel(result.key,result.channels[2].id),error=>error.status===403);
   const played=await playDailyChannel(result.key,result.channels[0].id);assert(played.url.includes('/hls/cnc-ticket/'));
   assert(!calls.some(url=>url.includes('flixnest')||url.startsWith('https://sxcce.dpdns.org')),'no Flixnest matching or unselected video requests');
  }finally{globalThis.fetch=original;Date.now=systemClock;await rm(directory,{recursive:true,force:true,maxRetries:3});}

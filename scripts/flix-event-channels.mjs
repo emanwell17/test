@@ -2,6 +2,7 @@ import {channelIdentity} from '../src/daddy-matching.js';
 
 const normalize=value=>String(value||'').normalize('NFKD').replace(/\p{M}/gu,'').toLowerCase()
  .replace(/\bman utd\b/g,'manchester united').replace(/\bman city\b/g,'manchester city')
+ .replace(/\btottenham hotspur\b|\bspurs\b/g,'tottenham')
  .replace(/\bvelez sarsfield\b/g,'velez').replace(/\bolympiakos(?: piraeus)?\b/g,'olympiacos')
  .replace(/\binstituto cordoba\b/g,'instituto').replace(/\bac milan\b/g,'milan').replace(/\b(?:fc|cf|afc|sc|ca)\b/g,' ')
  .replace(/\bwargames\b/g,'war games').replace(/[^a-z0-9]+/g,' ').trim().replace(/\s+/g,' ');
@@ -37,7 +38,7 @@ export function createFlixEventLookup({base,fetcher=fetch,now=Date.now}){
     const results=await Promise.all(metas.slice(offset,offset+3).map(meta=>json('/stream/tv/'+encodeURIComponent(meta.id)+'.json')));
     for(const result of results)for(const stream of result.streams||[]){const name=flixChannelName(stream);if(name)names.set(JSON.stringify(channelIdentity(name)),name);}
    }
-   const result=[...names.values()];cache.set(key,{names:result,expires:now()+10*60000});
+   const result=[...names.values()];cache.set(key,{names:result,expires:now()+(result.length?10:1)*60000});
    while(cache.size>1000)cache.delete(cache.keys().next().value);
    return result;
   })().finally(()=>pending.delete(key));pending.set(key,job);return job;

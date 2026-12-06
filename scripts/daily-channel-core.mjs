@@ -13,6 +13,12 @@ export function prioritizeChannels(channels) {
   const priority = channel => {const region=channelIdentity(channel.name).region;return /^(?:us|uk)$/.test(region)?0:/^(?:nz|au|ie|ca)$/.test(region)?1:2;};
   return [...channels].sort((a,b) => priority(a)-priority(b));
 }
+export function matchChannelLineup(channels) {
+ const open=channels.filter(channel=>!channel.locked);
+ const premium=channels.find(channel=>channel.locked)||
+  (open[2]&&{...open[2],adminLocked:true,locked:true});
+ return [...open.slice(0,2),...(premium?[premium]:[])];
+}
 export function parsePlaylist(text, playlistUrl) {
   const prefix=playlistUrl?new URL(playlistUrl).pathname.replace(/playlist\.m3u8$/, 'stream/'):null;
   const entries = [], lines = text.split(/\r?\n/); let name = '', provider = '';

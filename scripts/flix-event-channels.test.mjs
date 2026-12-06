@@ -3,6 +3,7 @@ import {matchingFlixEvent,createFlixEventLookup} from './flix-event-channels.mjs
 const fixture={home:'Velez Sarsfield',away:'CA Independiente',sport:'football',start:Date.UTC(2026,10,28,23)};
 test('Flix Events matches the actual fixture and rejects commentary, replays and another opponent',()=>{
  assert(matchingFlixEvent({name:'Fudbal: Velez - Independiente'},fixture));
+ assert(matchingFlixEvent({name:'Tottenham vs Arsenal'},{...fixture,home:'Tottenham Hotspur',away:'Arsenal'}));
  assert(!matchingFlixEvent({name:'Relato Velez vs Independiente'},fixture));
  assert(!matchingFlixEvent({name:'Velez - River Plate'},fixture));
  assert(!matchingFlixEvent({name:'Velez - Independiente',released:'2026-11-20T23:00:00Z'},fixture));
