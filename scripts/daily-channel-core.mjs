@@ -22,13 +22,16 @@ export function premierEnglishChannels(fixture,channels){
   return /^(?:uk|us|ca|au|nz|ie)$/.test(region)||/\bhub premier\b/i.test(name)||/^en(?:g|glish)?$/i.test(channel.language||'');
  });
 }
-export function matchChannelLineup(channels) {
+export function matchChannelLineup(channels,previous=[]) {
  const byBitrate=(a,b)=>(a.bitrateMbps??Infinity)-(b.bitrateMbps??Infinity);
  const ordered=[...channels].sort(byBitrate);
- const open=ordered.filter(channel=>!channel.locked);
- const premium=ordered.find(channel=>channel.locked)||
-  (open[2]&&{...open[2],adminLocked:true,locked:true});
- return [...open.slice(0,2),...(premium?[premium]:[])].sort(byBitrate);
+ const highest=ordered.filter(channel=>channel.bitrateMbps>0).at(-1);
+ const premium=highest?{...highest,adminLocked:true,locked:true}:ordered.find(channel=>channel.locked);
+ const open=ordered.filter(channel=>!channel.locked&&channel.id!==premium?.id);
+ const previousFree=new Set(previous.filter(channel=>!channel.locked).map(channel=>channel.id));
+ const retained=open.filter(channel=>previousFree.has(channel.id));
+ const replacements=open.filter(channel=>!previousFree.has(channel.id));
+ return [...retained,...replacements].slice(0,2).concat(premium?[premium]:[]).sort(byBitrate);
 }
 export function parsePlaylist(text, playlistUrl) {
   const prefix=playlistUrl?new URL(playlistUrl).pathname.replace(/playlist\.m3u8$/, 'stream/'):null;
