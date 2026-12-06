@@ -37,7 +37,7 @@ export function cncChannels(metas){
  return [...result.values()];
 }
 export function matchingCncChannels(names,channels){
- const normalize=value=>channelIdentity(canonicalCncName(value).replace(/\s*\[[^\]]+\]\s*$/g,'').replace(/^AU:\s*STAN(?: SPORT)?(?: BG)?\s*0*(\d+)\b/i,'AU: STAN SPORT $1').replace(/^(UK:\s*EPL)\s*:\s*/i,'$1 ').replace(/\bARENA\s+(\d+)\s+PREMIUM\b/gi,'ARENA PREMIUM $1').replace(/\s*·\s*(?:LIVE|HD|UHD|FHD)\s*$/i,'').replace(/\s*\[(?:BK|BACKUP)\]/gi,'').replace(/\bBACKUP\b/gi,''));
+ const normalize=value=>channelIdentity(canonicalCncName(value).replace(/\s*\[[^\]]+\]\s*$/g,'').replace(/^AU:\s*STAN(?: SPORT)?(?: BG)?\s*0*(\d+)\b/i,'AU: STAN SPORT $1').replace(/^(UK:\s*(?:EPL|CHAMPIONSHIP))\s*:\s*/i,'$1 ').replace(/\bARENA\s+(\d+)\s+PREMIUM\b/gi,'ARENA PREMIUM $1').replace(/\s*·\s*(?:LIVE|HD|UHD|FHD)\s*$/i,'').replace(/\s*\[(?:BK|BACKUP)\]/gi,'').replace(/\bBACKUP\b/gi,''));
  const selected=new Map(),groups=[];
  for(const wanted of names){
   const a=normalize(wanted);

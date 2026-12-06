@@ -3,12 +3,14 @@ import assert from 'node:assert/strict';
 import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-test('DaddyLive matching uses StremVerse IPTV and viewers share the original-segment relay',async()=>{
+test('Flixnest matching uses StremVerse IPTV and viewers share the original-segment relay',async()=>{
  const directory=await mkdtemp(join(tmpdir(),'stremverse-site-'));
- Object.assign(process.env,{PLAYBACK_PROVIDER:'stremverse',STREMVERSE_MANIFEST_URL:'https://stremverse1.alwaysdata.net/test-config/manifest.json',SCOREZONE_DATA_DIR:directory,SCOREZONE_MANAGED_BACKEND:'true',SCOREZONE_VIDEO_MODE:'shared',SESSION_API_KEY:'test-only'});
+ Object.assign(process.env,{IPTV_PLAYLIST_URL:'https://live.flixnest.app/u/test.strong/live/playlist.m3u8',PLAYBACK_PROVIDER:'stremverse',STREMVERSE_MANIFEST_URL:'https://stremverse1.alwaysdata.net/test-config/manifest.json',SCOREZONE_DATA_DIR:directory,SCOREZONE_MANAGED_BACKEND:'true',SCOREZONE_VIDEO_MODE:'shared',SESSION_API_KEY:'test-only'});
  const original=globalThis.fetch,originalNow=Date.now;let metadata=0,internal=0,shared=0;
  const media='https://stremverse1.alwaysdata.net/sv-s1/'+'a'.repeat(32)+'.m3u8',start=new Date().setUTCHours(12,0,0,0);Date.now=()=>start;
  globalThis.fetch=async(value,options)=>{const url=String(value);
+  if(url.startsWith('https://flixnest.app/')&&url.endsWith('/manifest.json'))return Response.json({catalogs:[{type:'tv',id:'flix-live-tv-v2-trex'}]});
+  if(url.startsWith('https://flixnest.app/')&&url.includes('/catalog/'))return Response.json({metas:[{id:'event:1',name:'Next | Manchester City vs Leeds United | UK: Sky Sports Main Event'},{id:'event:2',name:'Next | Manchester City vs Leeds United | UK: Sky Sports Main Event 4K'}]});
   if(url.includes('/catalog/tv/stremverse_iptv/'))return Response.json({metas:[{id:'ttv:direct_0123456789abcdef',name:'Sky Sports Main Event',genres:['English']},{id:'ttv:direct_1111111111111111',name:'Sky Sports Main Event 4K',genres:['English']}]});
   if(url==='https://thedaddy.pk/'){const date=new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/London',day:'numeric',month:'short',year:'numeric'}).format(start);return new Response(`<div class="schedule__dayTitle">${date}</div><div class="schedule__catHeader"><div class="card__meta">All Soccer Events</div></div><div class="schedule__event"><span data-time="12:00"></span><span class="schedule__eventTitle">Manchester City vs Leeds United</span><a href="/watch.php?id=38">Sky Sports Main Event</a></div>`);}
   if(url.includes('/stream/tv/ttv%3Adirect_')){metadata++;return Response.json({streams:[{title:'S1',url:media}]});}

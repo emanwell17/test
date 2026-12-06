@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 test('different games discover English broadcasters and incomplete nonempty lists recover in the background',async()=>{
  const directory=await mkdtemp(join(tmpdir(),'english-discovery-'));
  const base='https://pengu.uk/'+encodeURIComponent(JSON.stringify({auth_token:'test-only'}));
- Object.assign(process.env,{PLAYBACK_PROVIDER:'pengu',SCOREZONE_DATA_DIR:directory,SCOREZONE_MANAGED_BACKEND:'true',PENGU_MANIFEST_URL:base+'/manifest.json'});
+ Object.assign(process.env,{IPTV_PLAYLIST_URL:'https://live.flixnest.app/u/test.strong/live/playlist.m3u8',PLAYBACK_PROVIDER:'pengu',SCOREZONE_DATA_DIR:directory,SCOREZONE_MANAGED_BACKEND:'true',PENGU_MANIFEST_URL:base+'/manifest.json'});
  const original=globalThis.fetch,originalNow=Date.now;let time=originalNow(),sky3Calls=0;
  Date.now=()=>time;
  const start=new Date().setUTCHours(12,0,0,0);
@@ -15,6 +15,8 @@ test('different games discover English broadcasters and incomplete nonempty list
  const meta=(id,name)=>({id:'pp-live:pengutv~a1_'+id,name});
  globalThis.fetch=async value=>{
   const url=String(value);
+  if(url.startsWith('https://flixnest.app/')&&url.endsWith('/manifest.json'))return Response.json({catalogs:[{type:'tv',id:'flix-live-tv-v2-trex'}]});
+  if(url.startsWith('https://flixnest.app/')&&url.includes('/catalog/'))return Response.json({metas:fixtures.flatMap((f,i)=>[{id:'event:'+i+'a',name:`Next | ${f.home} vs ${f.away} | FR: CANAL+ LIVE 3 FHD`},{id:'event:'+i+'b',name:`Next | ${f.home} vs ${f.away} | NZ: SKY SPORT ${i?5:3} HD`}])});
   if(url==='https://thedaddy.pk/'){
    const date=new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/London',day:'numeric',month:'short',year:'numeric'}).format(start);
    return new Response(`<div class="schedule__dayTitle">${date}</div><div class="schedule__catHeader"><div class="card__meta">All Soccer Events</div></div>`+fixtures.map((f,i)=>`<div class="schedule__event"><span data-time="12:00"></span><span class="schedule__eventTitle">${f.home} vs ${f.away}</span><a href="/watch.php?id=1">Canal+ Live 3 France</a><a href="/watch.php?id=2">Sky Sport ${i?5:3} NZ</a></div>`).join(''));

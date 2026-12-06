@@ -39,4 +39,10 @@ Guide matching requires both teams in the title or description and a matching pr
 Rebel's continuous MPEG-TS feeds are opened only on selection by the existing bounded shared FFmpeg restream manager, then served as HLS. Each active channel shares one backend ingest; idle feeds stop after 30 seconds. This path requires FFmpeg on the backend, independently of the current provider's original-segment relay. No frontend change or extra environment variable is required.
 
 
-Playback now uses only the Pxxl backend. Legacy PLAYBACK_RELAY_ORIGIN and PLAYBACK_RELAY_API_KEY values are ignored. Production video relay caching and prefetching are disabled, and video responses use Cache-Control: no-store. Daily catalog/guide/channel metadata remains cached. Continuous MPEG-TS sources still require temporary HLS output segments for browser playback.
+### Flixnest plus Clown event discovery
+
+CNC playback discovery reads the configured Flixnest manifest and its current live-TV/event catalogs (including Trex), extracts broadcaster labels, and matches their country and channel number to CNC entries. FLIXNEST_EVENT_BASE can specify the metadata account; otherwise it is derived from IPTV_PLAYLIST_URL. Flixnest playback URLs are never opened for this lookup.
+
+Each fixture also searches Clown's own event metadata, even if some Flixnest broadcasters already matched. Independent event feeds are matched by both teams (or the single event title), excluding replays and incompatible inline dates. Known STAN and EPL channel-label differences are normalized without dropping country or channel number. Results are merged by stable channel ID and use the existing lineup, Premium and admin rules. Four guide-backed sports can retain their guide channels alongside these results.
+
+Successful Flixnest metadata results are cached for 24 hours, empty results for five minutes, and concurrent lookups are coalesced. Clown searches retain the existing persistent catalog cache and search budget. Discovery does not measure bitrates or probe video streams.

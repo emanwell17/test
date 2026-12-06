@@ -1,6 +1,7 @@
 import {channelIdentity} from '../src/daddy-matching.js';
 
 const normalize=value=>String(value||'').normalize('NFKD').replace(/\p{M}/gu,'').toLowerCase()
+ .replace(/\bpreston north end\b/g,'preston')
  .replace(/\bman utd\b/g,'manchester united').replace(/\bman city\b/g,'manchester city')
  .replace(/\btottenham hotspur\b|\bspurs\b/g,'tottenham')
  .replace(/\bvelez sarsfield\b/g,'velez').replace(/\bolympiakos(?: piraeus)?\b/g,'olympiacos')
@@ -8,7 +9,7 @@ const normalize=value=>String(value||'').normalize('NFKD').replace(/\p{M}/gu,'')
  .replace(/\bwargames\b/g,'war games').replace(/[^a-z0-9]+/g,' ').trim().replace(/\s+/g,' ');
 export function matchingFlixTeamChannel(name,fixture){
  if(fixture.sport!=='football')return false;
- const club=String(name).match(/^(?:UK\s*[:|]\s*EPL\s*:?|SERIE A\s*[|:]|IT:\s*DAZN\s*:\s*SERIE A\s*\d+)\s*(.+)$/i)?.[1];
+ const club=String(name).match(/^(?:UK\s*[:|]\s*(?:EPL|CHAMPIONSHIP)\s*:?|CHAMP\s*[|:]|SERIE A\s*[|:]|IT:\s*DAZN\s*:\s*SERIE A\s*\d+)\s*(.+)$/i)?.[1];
  return Boolean(club&&[fixture.home,fixture.away].some(team=>normalize(team)===normalize(club)));
 }
 export function matchingFlixEvent(meta,fixture){
@@ -37,6 +38,7 @@ export function flixCatalogChannelName(meta){
  const event=name.match(/^([A-Z]{2})\s*\(([^)]+)\)\s*\|/);
  if(event){let label=event[2].trim();if(/^Paramount\s+\d+$/i.test(label))label=label.replace(/^Paramount/i,'PARAMOUNT PPV');if(/^Peacock\s+\d+$/i.test(label))label=label.replace(/^Peacock/i,'PEACOCK PPV');return `${event[1]}: ${label}`;}
  const dedicated=name.match(/^UK\s*\|\s*(EPL\s+.+)$/i);if(dedicated)return `UK: ${dedicated[1]}`;
+ const championship=name.match(/^CHAMP\s*\|\s*(.+)$/i);if(championship)return `UK: CHAMPIONSHIP ${championship[1]}`;
  const telia=name.match(/:Telia\s+([A-Z]{2})\s+(\d+)\s*$/i);if(telia)return `${telia[1].toUpperCase()}: TELIA ${telia[2]}`;
  return '';
 }
