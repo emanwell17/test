@@ -70,7 +70,7 @@ const publicServer=http.createServer(async(req,res)=>{
   }
   if(url.pathname==='/api/site-settings'||url.pathname.startsWith('/api/admin/site/')){
    let body='';if(req.method==='POST')for await(const chunk of req){body+=chunk;if(body.length>16000)throw Error('Request too large');}
-   const response=await adminApi(new Request(url,{method:req.method,headers:req.headers,...(req.method==='POST'?{body}:{})}),{playlist:adminPlaylist,listChannels:fixture=>listDailyChannels(fixture,{includeUnreleased:true}),eventChannels:adminEventChannels,cncProxyPicker});
+   const response=await adminApi(new Request(url,{method:req.method,headers:req.headers,...(req.method==='POST'?{body}:{})}),{playlist:adminPlaylist,listChannels:fixture=>listDailyChannels(fixture,{includeUnreleased:true,screenFeeds}),eventChannels:adminEventChannels,cncProxyPicker});
    send(res,response.status,await response.json(),cors);return;
   }
   if(url.pathname==='/healthz'){

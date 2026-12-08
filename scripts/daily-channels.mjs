@@ -328,7 +328,8 @@ export async function listDailyChannels(fixture,{includeUnreleased=false,screenF
  if(!record&&channels.length){database.matches[result.key]={fixture,channels:combined,match:null};void save().catch(()=>{});}
  const screened=!includeUnreleased&&screenFeeds?screenFeeds(channels,{startChecks:true}):{channels,checking:false};
  const previous=savedLineup(result.key,fixture,settings);
- const lineup=includeUnreleased?channels:matchChannelLineup(screened.channels,previous||[]);
+ const measured=includeUnreleased&&screenFeeds?new Map(screenFeeds(channels).channels.map(channel=>[channel.id,channel.bitrateMbps])):null;
+ const lineup=includeUnreleased?channels.map(channel=>({...channel,bitrateMbps:measured?.get(channel.id)??null})):matchChannelLineup(screened.channels,previous||[]);
  if(screened.checking)return {...result,channels:[],complete:false,waitingForEvent:false,checkingFeeds:true};
  if(!includeUnreleased&&screenFeeds&&(previous||lineup.length)&&JSON.stringify(previous)!==JSON.stringify(lineup)){
   database.lineups??={};
