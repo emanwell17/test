@@ -159,7 +159,7 @@ test('requires authentication, limits root sources and blocks private network ta
 test('rewrites segments and keys, coalesces and shares cached media, preserves byte ranges and expiry', async () => {
   let time = 1000, segmentFetches = 0;
   const segment = Buffer.from([0x47,1,2,3,4,5,6,7]);
-  const handler = createRelay({ secret, apiKey, now: () => time, fetcher: async url => {
+  const handler = createRelay({ secret, apiKey, now: () => time, prefetchSegments: false, fetcher: async url => {
     if (url === source) return { body: Buffer.from('#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI="http://185.245.1.73/hls/key.key"\n#EXTINF:6,\nhttp://185.245.1.73/hls/id/1.ts\n'), type: 'application/vnd.apple.mpegurl' };
     segmentFetches++; await new Promise(resolve => setTimeout(resolve, 5)); return { body: segment, type: 'video/mp2t' };
   } });
@@ -173,9 +173,11 @@ test('rewrites segments and keys, coalesces and shares cached media, preserves b
   const media = text.split('\n').find(line => line.startsWith('/hls/'));
   const [a,b] = await Promise.all([call(handler, media), call(handler, media)]);
   assert.equal(a.status, 200); assert.deepEqual(b.body, segment); assert.equal(segmentFetches, 1);
+  assert.deepEqual([a.headers['X-Testscore-Cache'],b.headers['X-Testscore-Cache']].sort(),['COALESCED','MISS']);
   const range = await call(handler, media, { headers: { range: 'bytes=2-4' } });
   assert.equal(range.status, 206); assert.deepEqual(range.body, segment.subarray(2,5));
   assert.equal(range.headers['Content-Range'], 'bytes 2-4/8'); assert.equal(segmentFetches, 1);
+  assert.equal(range.headers['X-Testscore-Cache'],'HIT');
   const second = JSON.parse((await session(handler)).body).path;
   assert.equal(second, path, 'stable links within a session avoid segment identity churn');
   assert.equal((await call(handler, media.replace(/\/hls\//, '/hls/bad'))).status, 401);

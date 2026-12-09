@@ -237,9 +237,10 @@ export function createRelay({ secret, apiKey, allowedOrigins = [], ttlSeconds = 
   async function get(url, proxyIndex) {
     const cacheKey = mediaCacheKey(url, proxyIndex);
     const cached = cache.get(cacheKey);
-    if (cached && cached.until > now()) { cache.delete(cacheKey); cache.set(cacheKey, cached); return cached; }
+    if (cached && cached.until > now()) { cache.delete(cacheKey); cache.set(cacheKey, cached); return { ...cached, cacheStatus: 'HIT' }; }
     if (cached) { used -= cached.body.length; cache.delete(cacheKey); }
-    if (pending.has(cacheKey)) return pending.get(cacheKey);
+    const inFlight = pending.get(cacheKey);
+    if (inFlight) return { ...await inFlight, cacheStatus: 'COALESCED' };
     if (active >= maxConcurrent) throw fail('Relay is busy; retry shortly', 503);
     active++;
     const job = (async () => {
@@ -258,7 +259,7 @@ export function createRelay({ secret, apiKey, allowedOrigins = [], ttlSeconds = 
       return entry;
     })();
     pending.set(cacheKey, job);
-    try { return await job; } catch(error){
+    try { return { ...await job, cacheStatus: cacheBytes > 0 ? 'MISS' : 'BYPASS' }; } catch(error){
       const u=new URL(url);const channel=u.pathname.match(/(?:live\/|\/)(\d+)(?:\.m3u8$|_\d+\.ts$)/)?.[1]||'';
       const reason=/blocked/i.test(error.message)?'blocked':/timed out|timeout/i.test(error.message)?'timeout':'fetch-failed';
       const info={host:u.hostname,channel,status:error.status||502,code:error.code||'',reason,...(/Media host blocked: ([a-z0-9.-]+)/i.test(error.message)?{blockedHost:error.message.match(/Media host blocked: ([a-z0-9.-]+)/i)[1]}:{}),at:new Date().toISOString()};
@@ -314,7 +315,7 @@ export function createRelay({ secret, apiKey, allowedOrigins = [], ttlSeconds = 
     let lease,stream;
     const route = new URL(req.url, 'http://relay.internal');
     const origin = req.headers.origin;
-    const cors = origin && allowedOrigins.includes(origin) ? { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Headers': 'Content-Type, Authorization, Range', 'Access-Control-Allow-Methods': 'GET, HEAD, POST, OPTIONS', 'Access-Control-Expose-Headers': 'Content-Length, Content-Range', Vary: 'Origin' } : {};
+    const cors = origin && allowedOrigins.includes(origin) ? { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Headers': 'Content-Type, Authorization, Range', 'Access-Control-Allow-Methods': 'GET, HEAD, POST, OPTIONS', 'Access-Control-Expose-Headers': 'Content-Length, Content-Range, X-Testscore-Cache', Vary: 'Origin' } : {};
     // The same-origin test page works without an explicit allowlist entry.
     const sameOrigin = origin && new URL(origin).host === req.headers.host;
     if (origin && !sameOrigin && !allowedOrigins.includes(origin)) return send(res, 403, 'Origin not allowed');
@@ -353,6 +354,7 @@ export function createRelay({ secret, apiKey, allowedOrigins = [], ttlSeconds = 
       }
       const headers = { ...cors, 'Content-Type': playlist ? 'application/vnd.apple.mpegurl' : upstream.type, 'Cache-Control': (playlist || cacheBytes <= 0) ? 'no-store' : `private, max-age=${Math.max(0, Math.min(300, Math.floor((session.expires - now()) / 1000)))}` };
       let status = 200;
+      headers['X-Testscore-Cache'] = upstream.cacheStatus;
       if (!playlist && req.headers.range) {
         const range = req.headers.range.match(/^bytes=(\d*)-(\d*)$/);
         if (!range || (!range[1] && !range[2])) return send(res, 416, '', { ...headers, 'Content-Range': `bytes */${body.length}` });
