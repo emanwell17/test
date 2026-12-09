@@ -518,30 +518,8 @@ async function cncTvEntries(){
 export async function listCncTvChannels(){
  return (await cncTvEntries()).map(({id,name})=>({id,name,provider:'CNCverse'}));
 }
-const iptvEventLeague={basketball:'NBA',hockey:'NHL'};
-const isLeagueFeed=(entry,league)=>String(entry.epgId||'').startsWith(`league-${league.toLowerCase()}-`);
-export async function listIptvSportEvents(sport,now=Date.now()){
- const league=Object.hasOwn(iptvEventLeague,sport)?iptvEventLeague[sport]:null;
- if(!league)return [];
- const guide=await loadRebelGuide();
- const entries=new Map(guide.entries.filter(entry=>isLeagueFeed(entry,league)).map(entry=>[entry.epgId,entry]));
- const matches=new Map();
- for(const programme of guide.programmes){
-  const channel=entries.get(programme.channel);
-  if(!channel||programme.stop<=now||programme.start>now+7*86400000||/^(?:upcoming|pre[- ]?game|post[- ]?game|replay|highlights)\b/i.test(programme.title))continue;
-  const [away,home]=programme.title.trim().split(/\s+(?:vs?\.?|at|@)\s+/i);
-  if(!home||!away)continue;
-  const key=JSON.stringify([away.toLowerCase(),home.toLowerCase(),programme.start]);
-  const id=`iptv:${channel.id}:${programme.start}`;
-  const match=matches.get(key)||{id,_addonMetaId:id,_sport:sport,_league:league,home_team_name:away,away_team_name:home,timestamp:programme.start,status:programme.start<=now?'live':'NS',iptvChannels:[]};
-  if(!match.iptvChannels.some(feed=>feed.id===channel.id))match.iptvChannels.push({id:channel.id,name:channel.name});
-  matches.set(key,match);
- }
- return [...matches.values()].sort((a,b)=>a.timestamp-b.timestamp);
-}
 export async function playCncTvChannel(channelId){
- const guideChannel=(await loadRebelGuide()).entries.find(entry=>entry.id===channelId&&Object.values(iptvEventLeague).some(league=>isLeagueFeed(entry,league)));
- const channel=guideChannel||(await cncTvEntries()).find(entry=>entry.id===channelId);
+ const channel=(await cncTvEntries()).find(entry=>entry.id===channelId);
  if(!channel){const error=Error('CNCverse channel unavailable');error.status=404;throw error;}
  return resolvePlayback(channel);
 }

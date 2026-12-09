@@ -21,7 +21,7 @@ const ffmpeg=spawnSync(process.env.FFMPEG_PATH,['-version'],{windowsHide:true,st
 if(!ffmpeg)throw Error('FFmpeg is required for shared restreaming');
 const {relayPort,restreamPort,publicOrigin,localFrontendOrigin,configuredCncManifest}=await import('./scripts/runtime-config.mjs');
 if(!await configuredCncManifest())throw Error('Set CNC_MANIFEST_URL to run Scorezone');
-const [{createRelay,createCncProxyAllocator,downloadCncProxyList,readCncProxyEntries,loadCncProxyPool,fetchMedia},{startRestreamServer},{startDailyPreparation,listDailyChannels,playDailyChannel,discoveryHealth,invalidateDailyPlayback,listCncTvChannels,listIptvSportEvents,playCncTvChannel},{localPremiumAccess},{catalogApi}]=await Promise.all([
+const [{createRelay,createCncProxyAllocator,downloadCncProxyList,readCncProxyEntries,loadCncProxyPool,fetchMedia},{startRestreamServer},{startDailyPreparation,listDailyChannels,playDailyChannel,discoveryHealth,invalidateDailyPlayback,listCncTvChannels,playCncTvChannel},{localPremiumAccess},{catalogApi}]=await Promise.all([
  import('./relay.mjs'),import('./scripts/local-restream.mjs'),import('./scripts/daily-channels.mjs'),import('./scripts/local-premium-access.mjs'),import('./scripts/catalog-api.mjs'),
 ]);
 let adminOrigin='';
@@ -95,8 +95,6 @@ const publicServer=http.createServer(async(req,res)=>{
    send(res,200,await playDailyChannel(matchKey,channelId,await localPremiumAccess(req.headers),{screenFeeds}),cors);return;
   }
   if(url.pathname==='/api/tv/channels'&&req.method==='GET'){
-   const sport=url.searchParams.get('sport');
-   if(sport){send(res,200,{events:await listIptvSportEvents(sport)},cors);return;}
    send(res,200,{channels:await listCncTvChannels()},cors);return;
   }
   const tvPlayback=url.pathname.match(/^\/api\/tv\/channels\/([a-f0-9]{24})\/playback$/);
