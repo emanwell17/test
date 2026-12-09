@@ -19,7 +19,7 @@ import {ensureLocalRelay,ensureLocalRestream} from './local-relay-process.mjs';
 import {readFile,writeFile,mkdir,rename} from 'node:fs/promises';
 import {channelIdentity,parseDaddySchedule,matchDaddyEvent} from '../src/daddy-matching.js';
 import {normalizeLiveScore,includeCatalogEvent} from '../src/livescore-catalog.js';
-import {fixtureKey,parsePlaylist,providerPlaylistUrls,playlistIndex,prepareFixture,createPlaybackResolver,prioritizeChannels,matchChannelLineup,premierEnglishChannels} from './daily-channel-core.mjs';
+import {fixtureKey,parsePlaylist,providerPlaylistUrls,playlistIndex,prepareFixture,createPlaybackResolver,prioritizeChannels,matchChannelLineup} from './daily-channel-core.mjs';
 const root=pathToFileURL(join(dataRoot,'daily-channels')+sep);
 const sports={football:'soccer',basketball:'basketball','american-football':'american-football',hockey:'hockey',baseball:'baseball','motor-sports':'motorsport',fight:'boxing',tennis:'tennis',rugby:'rugby-union',golf:'golf',billiards:'billiards',afl:'afl',darts:'darts',cricket:'cricket',other:'other'};
 const day=(time=Date.now())=>new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Lagos',year:'numeric',month:'2-digit',day:'2-digit'}).format(time);
@@ -275,7 +275,7 @@ export async function configuredChannels(fixture,channels,{playlist=adminPlaylis
   if(missing.length){const entries=useSportsGuide?(await loadRebelGuide()).entries:await playlist();const index=new Map(entries.map(entry=>[entry.id,entry]));for(const id of missing){const entry=index.get(id);if(entry&&allowed(entry))entries.set(id,entry);}}
  }
  const result=[...entries.values()].filter(channel=>rules[channel.id]?.enabled!==false&&!excludedCodec(channel)).map(channel=>streamTier({...channel,...(typeof rules[channel.id]?.locked==='boolean'?{adminLocked:rules[channel.id].locked}:{})}));
- return orderChannels(premierEnglishChannels(fixture,result),(settings.streamOrder?.[fixtureIdentity(fixture)]||[]).map(id=>aliases.get(id)||id));
+ return orderChannels(result.map(channel=>({...channel,adminAdded:rules[channel.id]?.enabled===true})),(settings.streamOrder?.[fixtureIdentity(fixture)]||[]).map(id=>aliases.get(id)||id));
 }
 function scheduledKickoff(fixture){
  const start=Number(fixture.start);
@@ -299,7 +299,7 @@ function rememberFinishedMatch(fixture){
 }
 function lineupSettings(fixture,settings){
  const id=fixtureIdentity(fixture);
- return JSON.stringify([settings.streams?.[id]||{},settings.streamOrder?.[id]||[]]);
+ return JSON.stringify(['language-lineup-v1',settings.streams?.[id]||{},settings.streamOrder?.[id]||[]]);
 }
 function savedLineup(key,fixture,settings){
  const entry=database.lineups?.[key];
@@ -309,7 +309,7 @@ function withAdminChannels(lineup,candidates,fixture,settings){
  const enabled=settings.streams?.[fixtureIdentity(fixture)]||{};
  const ids=new Set(lineup.map(channel=>channel.id));
  const added=candidates.filter(channel=>enabled[channel.id]?.enabled&&!ids.has(channel.id));
- return [...lineup,...added].sort((a,b)=>(a.bitrateMbps??Infinity)-(b.bitrateMbps??Infinity));
+ return [...lineup,...added];
 }
 export async function listDailyChannels(fixture,{includeUnreleased=false,screenFeeds}={}){
  const settings=await adminSettings();
@@ -343,7 +343,7 @@ export async function listDailyChannels(fixture,{includeUnreleased=false,screenF
  const screened=!includeUnreleased&&screenFeeds?screenFeeds(channels,{startChecks:true}):{channels,checking:false};
  const previous=savedLineup(result.key,fixture,settings);
  const measured=includeUnreleased&&screenFeeds?new Map(screenFeeds(channels).channels.map(channel=>[channel.id,channel.bitrateMbps])):null;
- const lineup=includeUnreleased?channels.map(channel=>({...channel,bitrateMbps:measured?.get(channel.id)??null})):withAdminChannels(matchChannelLineup(screened.channels,previous||[]),channels,fixture,settings);
+ const lineup=includeUnreleased?channels.map(channel=>({...channel,bitrateMbps:measured?.get(channel.id)??null})):withAdminChannels(matchChannelLineup(screened.channels,previous||[],screenFeeds?fixture:undefined,channels),screened.channels,fixture,settings);
  if(screened.checking)return {...result,channels:[],complete:false,waitingForEvent:false,checkingFeeds:true};
  if(!includeUnreleased&&screenFeeds&&lineup.length){
   database.lineups??={};
@@ -542,7 +542,7 @@ export async function playDailyChannel(matchKey,channelId,access=null,{screenFee
  if(!pinned){
   const configured=record?await configuredChannels(record.fixture,channels):[];
   const screened=screenFeeds?screenFeeds(configured):{checking:false,channels:configured};
-  reference=!screened.checking&&matchChannelLineup(screened.channels).find(c=>c.id===channelId);
+  reference=!screened.checking&&withAdminChannels(matchChannelLineup(screened.channels,[],screenFeeds?record?.fixture:undefined,configured),screened.channels,record?.fixture||{},settings).find(c=>c.id===channelId);
  }
  if(!reference || excludedCodec(reference))throw Error('Unknown channel');
  if(streamTier(reference).locked && (!access?.premium || access.expiresAt<=Date.now())){const error=Error('Premium required');error.status=403;throw error;}
@@ -578,7 +578,7 @@ export async function warmScheduledMatchFeeds(screenFeeds,warmed,now=Date.now())
   const verification=candidates.length?screenFeeds(candidates,{startChecks:true,daily:true}):null;
   if(verification&&!verification.checking){
    const previous=savedLineup(key,record.fixture,settings);
-   const channels=withAdminChannels(matchChannelLineup(verification.channels,previous||[]),candidates,record.fixture,settings);
+   const channels=withAdminChannels(matchChannelLineup(verification.channels,previous||[],record.fixture,candidates),verification.channels,record.fixture,settings);
    if(channels.length){
     database.lineups??={};
     database.lineups[key]={settings:lineupSettings(record.fixture,settings),channels};

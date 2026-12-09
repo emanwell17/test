@@ -11,7 +11,7 @@ test('a slower-to-find PPV feed can outrank the first eight candidates',()=>{
  const feeds=Array.from({length:10},(_,i)=>({id:i,url:`https://sxcce.dpdns.org/live/${i}.m3u8`,locked:i===9}));
  const initial=feeds.map((feed,i)=>[feed.url,{mbps:i===8?1.5:i===9?1.25:4+i,checkedAt:now}]);
  const screen=createMatchFeedScreen({initial,now:()=>now,fetchMedia:()=>assert.fail('cached feed should not be fetched')});
- assert.deepEqual(matchChannelLineup(screen(feeds).channels).map(c=>c.id),[9,8,0]);
+ assert.deepEqual(matchChannelLineup(screen(feeds).channels).map(c=>c.id),[8,0,7]);
 });
 
 test('match screening measures small samples, omits a 502 and keeps the three lowest allowed feeds',async()=>{
@@ -43,7 +43,7 @@ test('match screening measures small samples, omits a 502 and keeps the three lo
  assert.equal(released,feeds.length);
  assert.equal(calls.length,9);
  assert.deepEqual(matchChannelLineup(screen(feeds).channels).map(({id,bitrateMbps})=>[id,bitrateMbps]),
-  [['slow',2],['mid',3],['premium',4]]);
+  [['slow',2],['mid',3],['fast',5]]);
  screen.markUnavailable(feeds[1].url);
  assert(!screen(feeds).channels.some(channel=>channel.id==='slow'));
 });

@@ -22,11 +22,52 @@ export function premierEnglishChannels(fixture,channels){
   return /^(?:uk|us|ca|au|nz|ie)$/.test(region)||/\bhub premier\b/i.test(name)||/^en(?:g|glish)?$/i.test(channel.language||'');
  });
 }
-export function matchChannelLineup(channels,previous=[]) {
+const languageByRegion = {
+ uk:'en',us:'en',au:'en',nz:'en',ie:'en',ca:'en',
+ es:'es',mx:'es',ar:'es',cl:'es',co:'es',fr:'fr',it:'it',de:'de',
+ at:'de',pt:'pt',br:'pt',nl:'nl',be:'nl',tr:'tr',pl:'pl',
+ rs:'sr',hr:'hr',ba:'bs',si:'sl',gr:'el',ru:'ru',sa:'ar',
+ dk:'da',no:'no',se:'sv',fi:'fi',cz:'cs',sk:'sk',ro:'ro',bg:'bg',
+};
+const regionNames = new Intl.DisplayNames(['en'],{type:'region'});
+const countryRegions = new Map(Object.keys(languageByRegion).map(region=>[
+ regionNames.of(region==='uk'?'GB':region.toUpperCase()).toLowerCase(),region,
+]));
+for(const country of ['england','scotland','wales','northern ireland','uk'])countryRegions.set(country,'uk');
+countryRegions.set('turkiye','tr');
+countryRegions.set('türkiye','tr');
+
+function feedLanguage(channel){
+ const name=String(channel.name).normalize('NFKC');
+ if(/\b(?:universo|telemundo|univision|tudn|espa[nñ]ol|spanish)\b/i.test(name))return 'es';
+ if(/\b(?:rds|tva|fran[cç]ais|french)\b/i.test(name))return 'fr';
+ const language=String(channel.language||'').trim().toLowerCase();
+ if(/^(?:eng|english)$/.test(language))return 'en';
+ if(/^[a-z]{2}(?:[-_][a-z]{2})?$/.test(language))return language.slice(0,2);
+ return languageByRegion[channelIdentity(name).region];
+}
+
+export function matchChannelLineup(channels,previous=[],fixture,configured=channels) {
+if(fixture){
+  const premium=channels.reduce((highest,channel)=>{
+   if(!Number.isFinite(channel.bitrateMbps)||channel.bitrateMbps<=0)return highest;
+   return !highest||channel.bitrateMbps>highest.bitrateMbps?channel:highest;
+  },null);
+  const verified=new Map(channels.map(channel=>[channel.id,channel]));
+  const open=configured.map(channel=>verified.get(channel.id))
+   .filter(channel=>channel&&channel!==premium&&!channel.locked);
+  const local=languageByRegion[countryRegions.get(String(fixture.country||'').trim().toLowerCase())];
+  const english=open.find(channel=>feedLanguage(channel)==='en');
+  const localFeed=open.find(channel=>local&&local!=='en'&&feedLanguage(channel)===local)
+   ||open.find(channel=>feedLanguage(channel)&&feedLanguage(channel)!=='en');
+  return [english,localFeed,premium&&{...premium,adminLocked:true,locked:true}].filter(Boolean);
+ }
  const byBitrate=(a,b)=>(a.bitrateMbps??Infinity)-(b.bitrateMbps??Infinity);
  const ordered=[...channels].sort(byBitrate);
  const highest=ordered.filter(channel=>channel.bitrateMbps>0).at(-1);
- const premium=highest?{...highest,adminLocked:true,locked:true}:ordered.find(channel=>channel.locked);
+ const fallbackPremium=ordered.find(channel=>channel.locked)||ordered.filter(channel=>!channel.locked)[2];
+ const premiumSource=highest||fallbackPremium;
+ const premium=premiumSource&&{...premiumSource,adminLocked:true,locked:true};
  const open=ordered.filter(channel=>!channel.locked&&channel.id!==premium?.id);
  const previousFree=new Set(previous.filter(channel=>!channel.locked).map(channel=>channel.id));
  const retained=open.filter(channel=>previousFree.has(channel.id));

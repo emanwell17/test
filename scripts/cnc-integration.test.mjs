@@ -38,7 +38,7 @@ test('site matches DaddyLive broadcasters while preserving manual additions and 
   const clock=Date.now;
   const opensAt=fixture.start-10*60000;
   const warmed=new Map(),warmCalls=[];
-  const screen=(channels,options)=>warmCalls.push({channels,options});
+  const screen=(channels,options)=>{warmCalls.push({channels,options});return {channels:[],checking:false};};
   await warmScheduledMatchFeeds(screen,warmed,opensAt-1);
   assert.equal(warmCalls.length,1);
   assert.equal(warmCalls[0].options.daily,true);
@@ -74,9 +74,14 @@ test('site matches DaddyLive broadcasters while preserving manual additions and 
   const response=await adminApi(new Request('https://backend.test/api/admin/site/change',{method:'POST',headers:{Authorization:'Bearer isolated-admin','Content-Type':'application/json'},body:JSON.stringify({...fixture,action:'stream',channelId:ninth.id,enabled:true})}),{playlist:adminPlaylist,listChannels:listDailyChannels});
   assert.equal(response.status,200);
   const updated=await listDailyChannels(fixture,{includeUnreleased:true});assert.equal(updated.channels.length,9);assert(updated.channels.some(c=>c.id===ninth.id));
-  await assert.rejects(playDailyChannel(result.key,ninth.id),/Unknown channel/);
+  const publicLineup=await listDailyChannels(fixture);
+  assert.equal(publicLineup.channels.at(-1).id,ninth.id);
   await assert.rejects(playDailyChannel(result.key,result.channels[2].id),error=>error.status===403);
   const played=await playDailyChannel(result.key,result.channels[0].id);assert(played.url.includes('/hls/cnc-ticket/'));
+  const screenFeeds=channels=>({checking:false,channels:channels.filter(channel=>channel.id!==ninth.id).map((channel,index)=>({...channel,bitrateMbps:index+1}))});
+  const screenedLineup=await listDailyChannels(fixture,{screenFeeds});
+  assert(!screenedLineup.channels.some(channel=>channel.id===ninth.id));
+  await assert.rejects(playDailyChannel(result.key,ninth.id,null,{screenFeeds}),/Unknown channel/);
   await refreshMatchEndings();
   const ended=await listDailyChannels(fixture);
   assert.equal(ended.eventEnded,true);
