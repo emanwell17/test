@@ -181,6 +181,28 @@ test('rewrites segments and keys, coalesces and shares cached media, preserves b
   assert.equal((await call(handler, media.replace(/\/hls\//, '/hls/bad'))).status, 401);
   time += 600001; assert.equal((await call(handler, media)).status, 401);
 });
+test('rolling cache shares media until the last playlist observation plus grace', async () => {
+  let time = 1000, segmentNumber = 1, mediaFetches = 0;
+  const handler = createRelay({ secret, apiKey, now: () => time, segmentGraceMs: 30000, prefetchSegments: false,
+    fetcher: async url => url === source
+      ? { body: Buffer.from('#EXTM3U\n#EXTINF:10,\nhttp://185.245.1.73/hls/id/' + segmentNumber + '.ts\n'), type: 'application/vnd.apple.mpegurl' }
+      : { body: Buffer.from(String(++mediaFetches)), type: 'video/mp2t' } });
+  const path = JSON.parse((await session(handler)).body).path;
+  const playlist = await call(handler, path);
+  const media = playlist.body.toString().split('\n').find(line => line.startsWith('/hls/'));
+  await Promise.all([call(handler, media), call(handler, media)]);
+  assert.equal(mediaFetches, 1);
+  time += 25000;
+  await call(handler, path);
+  segmentNumber = 2;
+  time += 20000;
+  await call(handler, path);
+  await call(handler, media);
+  assert.equal(mediaFetches, 1);
+  time += 10001;
+  await call(handler, media);
+  assert.equal(mediaFetches, 2);
+});
 test('private playlist children and upstream failures do not become playable sessions', async () => {
   const privateHandler = createRelay({ secret, apiKey, fetcher: async () => ({ body: Buffer.from('#EXTM3U\nhttp://169.254.169.254/secret.ts'), type: 'application/vnd.apple.mpegurl' }) });
   assert.equal((await session(privateHandler)).status, 502);

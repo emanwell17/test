@@ -186,7 +186,7 @@ export function createCncProxyAllocator(size, {now = Date.now, idleMs = 60000} =
   return allocate;
 }
 
-export function createRelay({ secret, apiKey, allowedOrigins = [], ttlSeconds = 600, cacheBytes = 64 * 1024 * 1024, maxConcurrent=64, prefetchSegments=true, fetcher = fetchMedia, now = Date.now, cncProxies = loadCncProxyPool(process.env.SCOREZONE_CNC_PROXY_FILE), localTestMedia = false, mediaPrefix = '/hls', allocateCncProxy, onMediaFailure } = {}) {
+export function createRelay({ secret, apiKey, allowedOrigins = [], ttlSeconds = 600, cacheBytes = 64 * 1024 * 1024, segmentGraceMs, maxConcurrent=64, prefetchSegments=true, fetcher = fetchMedia, now = Date.now, cncProxies = loadCncProxyPool(process.env.SCOREZONE_CNC_PROXY_FILE), localTestMedia = false, mediaPrefix = '/hls', allocateCncProxy, onMediaFailure } = {}) {
   const target = localTestMedia ? localTestMediaTarget : mediaTarget;
   if (String(secret || '').length < 32 || String(apiKey || '').length < 24 || String(secret).startsWith('replace-with') || String(apiKey).startsWith('replace-with')) throw new Error('Configure RELAY_SECRET (32+ characters) and SESSION_API_KEY (24+ characters)');
   const key = createHash('sha256').update(secret).digest(), cache = new Map(), pending = new Map(), tokens = new Map();
@@ -223,8 +223,19 @@ export function createRelay({ secret, apiKey, allowedOrigins = [], ttlSeconds = 
     }
     return assignments.get(url.href);
   }
+  const mediaCacheKey = (url, proxyIndex) => proxyIndex === undefined ? url : `${proxyIndex}:${url}`;
+  function discardExpired() {
+    const time = now();
+    for (const [key, entry] of cache) {
+      if (entry.until > time) continue;
+      used -= entry.body.length;
+      cache.delete(key);
+    }
+  }
+  if (segmentGraceMs) setInterval(discardExpired, 5000).unref();
+
   async function get(url, proxyIndex) {
-    const cacheKey = proxyIndex === undefined ? url : `${proxyIndex}:${url}`;
+    const cacheKey = mediaCacheKey(url, proxyIndex);
     const cached = cache.get(cacheKey);
     if (cached && cached.until > now()) { cache.delete(cacheKey); cache.set(cacheKey, cached); return cached; }
     if (cached) { used -= cached.body.length; cache.delete(cacheKey); }
@@ -239,7 +250,7 @@ export function createRelay({ secret, apiKey, allowedOrigins = [], ttlSeconds = 
       if (!Buffer.isBuffer(result.body) || result.body.length > 32 * 1024 * 1024) throw fail('Invalid upstream response', 502);
       const playlist = result.body.subarray(0, 7).toString() === '#EXTM3U';
       if (!playlist && /text\/html|application\/json/i.test(result.type)) throw fail('Upstream returned an error document', 502);
-      const entry = { ...result, playlist, until: now() + (playlist ? 2000 : 300000) };
+      const entry = { ...result, playlist, until: now() + (playlist ? 2000 : segmentGraceMs ?? 300000) };
       if (cacheBytes > 0 && entry.body.length <= cacheBytes) {
         while (used + entry.body.length > cacheBytes && cache.size) { const first = cache.keys().next().value; used -= cache.get(first).body.length; cache.delete(first); }
         cache.set(cacheKey, entry); used += entry.body.length;
@@ -254,9 +265,12 @@ export function createRelay({ secret, apiKey, allowedOrigins = [], ttlSeconds = 
       recentFailures.delete(u.hostname+':'+channel);recentFailures.set(u.hostname+':'+channel,info);while(recentFailures.size>32)recentFailures.delete(recentFailures.keys().next().value);throw error;
     } finally { pending.delete(cacheKey); active--; }
   }
-  function rewrite(text, source, expires, proxyIndex, stream) {
+  function rewrite(text, source, expires, proxyIndex, stream, activeProxyIndex = proxyIndex) {
+    const liveMedia = segmentGraceMs && text.includes('#EXTINF:');
     const proxy = value => {
       const url = target(new URL(value, source).href);
+      const entry = liveMedia && cache.get(mediaCacheKey(url.href, activeProxyIndex));
+      if (entry && !entry.playlist && entry.until > now()) entry.until = now() + segmentGraceMs;
       return link({ url: url.href, expires, proxyIndex, stream, playlist: /\.m3u8$/i.test(url.pathname) });
     };
     return text.split(/\r?\n/).map(line => {
@@ -328,7 +342,7 @@ export function createRelay({ secret, apiKey, allowedOrigins = [], ttlSeconds = 
       const proxyIndex = lease?.index ?? session.proxyIndex;
       const upstream = await get(mediaUrl, proxyIndex);
       const playlist = upstream.playlist;
-      let body = playlist ? Buffer.from(rewrite(upstream.body.toString('utf8'), upstream.url||session.url, session.expires, session.proxyIndex, session.stream)) : upstream.body;
+      let body = playlist ? Buffer.from(rewrite(upstream.body.toString('utf8'), upstream.url||session.url, session.expires, session.proxyIndex, session.stream, proxyIndex)) : upstream.body;
       // Warm only segments from a playlist a viewer is actively requesting.
       // Pending downloads are shared with playback; never delay the playlist.
       if (prefetchSegments && playlist && req.method === 'GET' && upstream.body.includes(Buffer.from('#EXTINF:'))) {
