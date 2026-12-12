@@ -132,6 +132,11 @@ export async function adminApi(request,{playlist,listChannels,listPublicChannels
     const key=fixtureIdentity(fixture),previous=state.matches.find(record=>fixtureIdentity(record)===key);
     state.matches=state.matches.filter(record=>fixtureIdentity(record)!==key);
     state.matches.push({...fixture,id:previous?.id||'admin-'+randomUUID(),enabled:body.enabled});
+   }else if(body.action==='reset-lineup'){
+    fixture=fixtureFrom(body);
+    const key=fixtureIdentity(fixture);
+    delete state.streams?.[key];
+    delete state.streamOrder?.[key];
    }else if(body.action==='stream'){
     fixture=fixtureFrom(body);const id=clean(body.channelId);
     if(!/^[a-f0-9]{24}$/.test(id)||typeof body.enabled!=='boolean'||(body.locked!=null&&typeof body.locked!=='boolean'))throw Error('Invalid channel');
