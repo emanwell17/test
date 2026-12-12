@@ -352,7 +352,10 @@ export async function listDailyChannels(fixture,{includeUnreleased=false,screenF
   database.lineups[result.key]={settings:lineupSettings(fixture,settings),channels:lineup};
   await save();
  }
- return {...result,channels:lineup.map(({url,...channel})=>channel),...(lineup.length?{complete:true,waitingForEvent:false}:{})};
+ const preparedLineup=includeUnreleased?savedLineup(result.key,fixture,settings):null;
+ return {...result,channels:lineup.map(({url,...channel})=>channel),
+  ...(preparedLineup?{preparedLineup:preparedLineup.map(({url,...channel})=>channel)}:{}),
+  ...(lineup.length?{complete:true,waitingForEvent:false}:{})};
 }
 async function automaticDailyChannels(fixture){
  if(await configuredCncManifest())return cncDailyChannels(fixture);
@@ -572,13 +575,15 @@ export async function warmScheduledMatchFeeds(screenFeeds,warmed,now=Date.now())
   if(!start||now-start>2*60000||record.streamEnded||matchHasEnded(record.fixture)||!record.channels?.length||!recordMatchesSource(record)||savedLineup(key,record.fixture,settings)?.length)continue;
   if(start-now>streamLeadTime&&day(start)!==today)continue;
   const phase=start-now>streamLeadTime?'daily':start-now>2*60000?'opening':'kickoff';
-  if(warmed.get(key)!==`${start}:${phase}`)ready.push({key,record,start,phase});
+  const attempt=warmed.get(key);
+  if(attempt?.phase!==`${start}:${phase}`||attempt.retryAt<=now)
+   ready.push({key,record,start,phase,lastAttempt:attempt?.at||0});
  }
- ready.sort((a,b)=>a.start-b.start);
+ ready.sort((a,b)=>a.lastAttempt-b.lastAttempt||a.start-b.start);
  for(const {key,record,start,phase} of ready.slice(0,4)){
   const ordered=rebelSport(record.fixture.sport)?record.channels:prioritizeChannels(record.channels);
   const candidates=await configuredChannels(record.fixture,ordered);
-  const verification=candidates.length?screenFeeds(candidates,{startChecks:true,daily:true}):null;
+  const verification=candidates.length?screenFeeds(candidates,{startChecks:true,daily:phase==='daily'}):null;
   if(verification&&!verification.checking){
    const previous=savedLineup(key,record.fixture,settings);
    const channels=withAdminChannels(matchChannelLineup(verification.channels,previous||[],record.fixture,candidates),record.fixture.sport==='fight'?candidates:verification.channels,record.fixture,settings);
@@ -588,7 +593,7 @@ export async function warmScheduledMatchFeeds(screenFeeds,warmed,now=Date.now())
     await save();
    }
   }
-  if(!verification?.checking)warmed.set(key,`${start}:${phase}`);
+  warmed.set(key,{phase:`${start}:${phase}`,at:now,retryAt:now+(verification?.checking?15000:60000)});
  }
  for(const [key] of warmed){
   if(Number(database.matches[key]?.fixture?.start||0)<now-2*60000)warmed.delete(key);
