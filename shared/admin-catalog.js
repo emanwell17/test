@@ -2,7 +2,7 @@ export function fixtureIdentity(fixture) {
   const sport = fixture.sport || fixture._sport;
   const eventId = fixture.eventId || fixture._addonMetaId;
   const away = String(fixture.away ?? fixture.away_team_name ?? '').trim().toLowerCase();
-  if (!away && typeof eventId === 'string' && eventId.startsWith('leaf:')) {
+  if (typeof eventId === 'string' && eventId && (sport === 'fight' || (!away && eventId.startsWith('leaf:')))) {
     return JSON.stringify([sport, eventId]);
   }
   return JSON.stringify([sport, Number(fixture.start ?? fixture.timestamp),
