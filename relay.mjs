@@ -224,6 +224,23 @@ export function createRelay({ secret, apiKey, allowedOrigins = [], ttlSeconds = 
     return assignments.get(url.href);
   }
   const mediaCacheKey = (url, proxyIndex) => proxyIndex === undefined ? url : `${proxyIndex}:${url}`;
+  const feedHours = new Map();
+  function countFeed(stream, metric, amount = 1) {
+    if (!segmentGraceMs || !stream) return;
+    const feed = new URL(stream).pathname.match(/^\/live\/(\d+)\.m3u8$/)?.[1];
+    if (!feed) return;
+    const hour = Math.floor(now() / 3600000);
+    for (const key of feedHours.keys()) if (key <= hour - 48) feedHours.delete(key);
+    if (!feedHours.has(hour)) feedHours.set(hour, new Map());
+    const row = feedHours.get(hour);
+    const id = row.has(feed) || row.size < 512 ? feed : 'other';
+    const counts = row.get(id) || {};
+    counts[metric] = (counts[metric] || 0) + amount;
+    row.set(id, counts);
+  }
+  const feedMetrics = () => [...feedHours].flatMap(([hour, feeds]) =>
+    hour <= Math.floor(now() / 3600000) - 48 ? [] :
+      [...feeds].map(([feedId, counts]) => ({hour: new Date(hour * 3600000).toISOString(), feedId, ...counts})));
   function discardExpired() {
     const time = now();
     for (const [key, entry] of cache) {
@@ -234,7 +251,7 @@ export function createRelay({ secret, apiKey, allowedOrigins = [], ttlSeconds = 
   }
   if (segmentGraceMs) setInterval(discardExpired, 5000).unref();
 
-  async function get(url, proxyIndex) {
+  async function get(url, proxyIndex, stream) {
     const cacheKey = mediaCacheKey(url, proxyIndex);
     const cached = cache.get(cacheKey);
     if (cached && cached.until > now()) { cache.delete(cacheKey); cache.set(cacheKey, cached); return { ...cached, cacheStatus: 'HIT' }; }
@@ -242,24 +259,34 @@ export function createRelay({ secret, apiKey, allowedOrigins = [], ttlSeconds = 
     const inFlight = pending.get(cacheKey);
     if (inFlight) return { ...await inFlight, cacheStatus: 'COALESCED' };
     if (active >= maxConcurrent) throw fail('Relay is busy; retry shortly', 503);
+    countFeed(stream, 'cacheMisses');
     active++;
     const job = (async () => {
       target(url);
       const dispatcher = cncProxies[proxyIndex];
       if (proxyIndex !== undefined && !dispatcher) throw fail('CNC playback proxy unavailable', 503);
       const result = dispatcher ? await fetcher(url, 0, {dispatcher, localTestMedia}) : await fetcher(url);
+      if (dispatcher && Buffer.isBuffer(result.body)) countFeed(stream, 'upstreamBytes', result.body.length);
       if (!Buffer.isBuffer(result.body) || result.body.length > 32 * 1024 * 1024) throw fail('Invalid upstream response', 502);
       const playlist = result.body.subarray(0, 7).toString() === '#EXTM3U';
       if (!playlist && /text\/html|application\/json/i.test(result.type)) throw fail('Upstream returned an error document', 502);
-      const entry = { ...result, playlist, until: now() + (playlist ? 2000 : segmentGraceMs ?? 300000) };
+      const entry = { ...result, playlist, stream, until: now() + (playlist ? 2000 : segmentGraceMs ?? 300000) };
+      if (cacheBytes > 0 && entry.body.length > cacheBytes) countFeed(stream, 'oversizedResponses');
       if (cacheBytes > 0 && entry.body.length <= cacheBytes) {
-        while (used + entry.body.length > cacheBytes && cache.size) { const first = cache.keys().next().value; used -= cache.get(first).body.length; cache.delete(first); }
+        while (used + entry.body.length > cacheBytes && cache.size) {
+          const first = cache.keys().next().value;
+          const evicted = cache.get(first);
+          if (evicted.until > now()) countFeed(evicted.stream, 'evictions');
+          used -= evicted.body.length;
+          cache.delete(first);
+        }
         cache.set(cacheKey, entry); used += entry.body.length;
       }
       return entry;
     })();
     pending.set(cacheKey, job);
     try { return { ...await job, cacheStatus: cacheBytes > 0 ? 'MISS' : 'BYPASS' }; } catch(error){
+      if (error.message === 'Media object exceeds 32 MiB') countFeed(stream, 'oversizedResponses');
       const u=new URL(url);const channel=u.pathname.match(/(?:live\/|\/)(\d+)(?:\.m3u8$|_\d+\.ts$)/)?.[1]||'';
       const reason=/blocked/i.test(error.message)?'blocked':/timed out|timeout/i.test(error.message)?'timeout':'fetch-failed';
       const info={host:u.hostname,channel,status:error.status||502,code:error.code||'',reason,...(/Media host blocked: ([a-z0-9.-]+)/i.test(error.message)?{blockedHost:error.message.match(/Media host blocked: ([a-z0-9.-]+)/i)[1]}:{}),at:new Date().toISOString()};
@@ -341,7 +368,7 @@ export function createRelay({ secret, apiKey, allowedOrigins = [], ttlSeconds = 
         lease = allocateCncProxy(session.stream);
       }
       const proxyIndex = lease?.index ?? session.proxyIndex;
-      const upstream = await get(mediaUrl, proxyIndex);
+      const upstream = await get(mediaUrl, proxyIndex, stream);
       const playlist = upstream.playlist;
       let body = playlist ? Buffer.from(rewrite(upstream.body.toString('utf8'), upstream.url||session.url, session.expires, session.proxyIndex, session.stream, proxyIndex)) : upstream.body;
       // Warm only segments from a playlist a viewer is actively requesting.
@@ -373,5 +400,5 @@ export function createRelay({ secret, apiKey, allowedOrigins = [], ttlSeconds = 
       return send(res, status, error.status ? error.message : 'Relay request failed', { ...cors, 'Cache-Control': 'no-store', ...(status === 503 ? { 'Retry-After': '2' } : {}) });
     } finally { lease?.release(); }
   }
-  return Object.assign(handle, {createSession});
+  return Object.assign(handle, {createSession, feedMetrics});
 }

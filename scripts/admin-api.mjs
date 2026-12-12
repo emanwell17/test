@@ -16,7 +16,7 @@ function fixtureFrom(body){
  if(!fixture.home||!sports.has(fixture.sport)||!Number.isSafeInteger(fixture.start)||fixture.start<946684800000||fixture.start>4102444800000)throw Error('Enter a sport, event name and valid start time');
  return fixture;
 }
-export async function adminApi(request,{playlist,listChannels,eventChannels,catalog=catalogApi,leagueDirectory=liveScoreLeagues,cncProxyPicker}){
+export async function adminApi(request,{playlist,listChannels,eventChannels,catalog=catalogApi,leagueDirectory=liveScoreLeagues,cncProxyPicker,feedMetrics}){
  const url=new URL(request.url);
  if(url.pathname==='/api/site-settings'&&request.method==='GET')return Response.json(publicSettings(await adminSettings()));
  if(!url.pathname.startsWith('/api/admin/site/'))return null;
@@ -26,6 +26,9 @@ export async function adminApi(request,{playlist,listChannels,eventChannels,cata
  const authentication=await adminAuthentication(supplied,expected);
  if(!authentication)return Response.json({error:'Your admin session expired or the token is invalid. Sign in again.'},{status:401});
  try{
+  if(url.pathname==='/api/admin/site/feed-metrics'&&request.method==='GET'&&feedMetrics){
+   return Response.json({hours:feedMetrics()});
+  }
   if(url.pathname==='/api/admin/site/cnc-proxies'&&request.method==='GET'){
    return Response.json({ips:cncProxyPicker?.ips||[]});
   }
