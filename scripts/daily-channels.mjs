@@ -342,7 +342,10 @@ export async function listDailyChannels(fixture,{includeUnreleased=false,screenF
  if(prepared?.length)return {...result,channels:prepared.map(({url,...channel})=>channel),complete:true,waitingForEvent:false};
  const screened=!includeUnreleased&&screenFeeds?screenFeeds(channels,{startChecks:true}):{channels,checking:false};
  const previous=savedLineup(result.key,fixture,settings);
- const measured=includeUnreleased&&screenFeeds?new Map(screenFeeds(channels).channels.map(channel=>[channel.id,channel.bitrateMbps])):null;
+ const adminVerification=includeUnreleased&&screenFeeds?screenFeeds(channels,{
+  startChecks:Boolean(opensAt&&!previous&&day(opensAt+streamLeadTime)===day()),
+ }):null;
+ const measured=adminVerification?new Map(adminVerification.channels.map(channel=>[channel.id,channel.bitrateMbps])):null;
  const manualFightChannels=fixture.sport==='fight'&&!includeUnreleased?channels.filter(channel=>settings.streams?.[fixtureIdentity(fixture)]?.[channel.id]?.enabled===true):[];
  const lineup=includeUnreleased?channels.map(channel=>({...channel,bitrateMbps:measured?.get(channel.id)??null})):withAdminChannels(matchChannelLineup(screened.channels,previous||[],screenFeeds?fixture:undefined,channels),screened.channels,fixture,settings);
  for(const channel of manualFightChannels)if(!lineup.some(entry=>entry.id===channel.id))lineup.push(channel);
@@ -352,7 +355,22 @@ export async function listDailyChannels(fixture,{includeUnreleased=false,screenF
   database.lineups[result.key]={settings:lineupSettings(fixture,settings),channels:lineup};
   await save();
  }
- const preparedLineup=includeUnreleased?savedLineup(result.key,fixture,settings):null;
+ let preparedLineup=includeUnreleased?previous:null;
+ if(includeUnreleased&&opensAt&&adminVerification&&!preparedLineup){
+  const oldLineup=database.lineups?.[result.key]?.channels||[];
+  const verified=adminVerification.channels;
+  preparedLineup=withAdminChannels(
+   matchChannelLineup(verified,[],fixture,channels),
+   fixture.sport==='fight'?channels:verified,fixture,settings);
+  if(preparedLineup.length&&!adminVerification.checking&&day(opensAt+streamLeadTime)===day()){
+   database.lineups??={};
+   database.lineups[result.key]={settings:lineupSettings(fixture,settings),channels:preparedLineup};
+   await save();
+  }else if(!preparedLineup.length){
+   const available=new Set(channels.map(channel=>channel.id));
+   preparedLineup=oldLineup.filter(channel=>available.has(channel.id));
+  }
+ }
  return {...result,channels:lineup.map(({url,...channel})=>channel),
   ...(preparedLineup?{preparedLineup:preparedLineup.map(({url,...channel})=>channel)}:{}),
   ...(lineup.length?{complete:true,waitingForEvent:false}:{})};

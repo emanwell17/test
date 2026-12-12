@@ -23,7 +23,7 @@ export function premierEnglishChannels(fixture,channels){
  });
 }
 const languageByRegion = {
- uk:'en',us:'en',au:'en',nz:'en',ie:'en',ca:'en',
+ uk:'en',us:'en',au:'en',nz:'en',ie:'en',ca:'en',za:'en',
  es:'es',mx:'es',ar:'es',cl:'es',co:'es',fr:'fr',it:'it',de:'de',
  at:'de',pt:'pt',br:'pt',nl:'nl',be:'nl',tr:'tr',pl:'pl',
  rs:'sr',hr:'hr',ba:'bs',si:'sl',gr:'el',ru:'ru',sa:'ar',
@@ -42,7 +42,7 @@ function feedLanguage(channel){
  if(/\b(?:universo|telemundo|univision|tudn|espa[nñ]ol|spanish)\b/i.test(name))return 'es';
  if(/\b(?:rds|tva|fran[cç]ais|french)\b/i.test(name))return 'fr';
  const language=String(channel.language||'').trim().toLowerCase();
- if(/^(?:eng|english)$/.test(language))return 'en';
+ if(/^(?:eng|english)$/.test(language)||/\benglish\b/i.test(name))return 'en';
  if(/^[a-z]{2}(?:[-_][a-z]{2})?$/.test(language))return language.slice(0,2);
  return languageByRegion[channelIdentity(name).region];
 }

@@ -82,6 +82,19 @@ test('site matches DaddyLive broadcasters while preserving manual additions and 
   const screenedLineup=await listDailyChannels(fixture,{screenFeeds});
   assert(!screenedLineup.channels.some(channel=>channel.id===ninth.id));
   await assert.rejects(playDailyChannel(result.key,ninth.id,null,{screenFeeds}),/Unknown channel/);
+  try{
+   Date.now=()=>opensAt-1;
+   const removed=screenedLineup.channels[0].id;
+   const change=await adminApi(new Request('https://backend.test/api/admin/site/change',{
+    method:'POST',headers:{Authorization:'Bearer isolated-admin','Content-Type':'application/json'},
+    body:JSON.stringify({...fixture,action:'stream',channelId:removed,enabled:false}),
+   }),{playlist:adminPlaylist,listChannels:listDailyChannels});
+   assert.equal(change.status,200);
+   const preview=await listDailyChannels(fixture,{includeUnreleased:true,screenFeeds});
+   assert(preview.preparedLineup.length>0);
+   assert(!preview.preparedLineup.some(channel=>channel.id===removed));
+   assert.deepEqual((await listDailyChannels(fixture,{screenFeeds})).channels,[]);
+  }finally{Date.now=clock;}
   await refreshMatchEndings();
   const ended=await listDailyChannels(fixture);
   assert.equal(ended.eventEnded,true);
