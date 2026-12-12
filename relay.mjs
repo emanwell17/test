@@ -254,10 +254,17 @@ export function createRelay({ secret, apiKey, allowedOrigins = [], ttlSeconds = 
   async function get(url, proxyIndex, stream) {
     const cacheKey = mediaCacheKey(url, proxyIndex);
     const cached = cache.get(cacheKey);
-    if (cached && cached.until > now()) { cache.delete(cacheKey); cache.set(cacheKey, cached); return { ...cached, cacheStatus: 'HIT' }; }
+    if (cached && cached.until > now()) {
+      countFeed(stream, 'cacheHits');
+      cache.delete(cacheKey); cache.set(cacheKey, cached);
+      return { ...cached, cacheStatus: 'HIT' };
+    }
     if (cached) { used -= cached.body.length; cache.delete(cacheKey); }
     const inFlight = pending.get(cacheKey);
-    if (inFlight) return { ...await inFlight, cacheStatus: 'COALESCED' };
+    if (inFlight) {
+      countFeed(stream, 'coalescedRequests');
+      return { ...await inFlight, cacheStatus: 'COALESCED' };
+    }
     if (active >= maxConcurrent) throw fail('Relay is busy; retry shortly', 503);
     countFeed(stream, 'cacheMisses');
     active++;
