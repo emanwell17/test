@@ -50,7 +50,7 @@ function feedLanguage(channel){
 export function matchChannelLineup(channels,previous=[],fixture,configured=channels) {
 if(fixture){
   const premium=channels.reduce((highest,channel)=>{
-   if(!Number.isFinite(channel.bitrateMbps)||channel.bitrateMbps<=0)return highest;
+   if(channel.adminLocked===false||!Number.isFinite(channel.bitrateMbps)||channel.bitrateMbps<=0)return highest;
    return !highest||channel.bitrateMbps>highest.bitrateMbps?channel:highest;
   },null);
   const verified=new Map(channels.map(channel=>[channel.id,channel]));
