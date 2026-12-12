@@ -1,7 +1,13 @@
 export function fixtureIdentity(fixture) {
-  return JSON.stringify([fixture.sport || fixture._sport, Number(fixture.start ?? fixture.timestamp),
+  const sport = fixture.sport || fixture._sport;
+  const eventId = fixture.eventId || fixture._addonMetaId;
+  const away = String(fixture.away ?? fixture.away_team_name ?? '').trim().toLowerCase();
+  if (!away && typeof eventId === 'string' && eventId.startsWith('leaf:')) {
+    return JSON.stringify([sport, eventId]);
+  }
+  return JSON.stringify([sport, Number(fixture.start ?? fixture.timestamp),
     String(fixture.home ?? fixture.home_team_name ?? '').trim().toLowerCase(),
-    String(fixture.away ?? fixture.away_team_name ?? '').trim().toLowerCase()]);
+    away]);
 }
 
 const regionNames=new Intl.DisplayNames(['en'],{type:'region'});
