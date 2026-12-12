@@ -27,7 +27,14 @@ export async function adminApi(request,{playlist,listChannels,listPublicChannels
  if(!authentication)return Response.json({error:'Your admin session expired or the token is invalid. Sign in again.'},{status:401});
  try{
   if(url.pathname==='/api/admin/site/feed-metrics'&&request.method==='GET'&&feedMetrics){
-   return Response.json({hours:feedMetrics()});
+   const hours=feedMetrics();
+   if(!hours.length)return Response.json({hours});
+   const names=new Map();
+   for(const channel of await playlist().catch(()=>[])){
+    const feedId=String(channel.url).match(/^https:\/\/sxcce\.dpdns\.org\/live\/(\d+)\.m3u8$/)?.[1];
+    if(feedId&&channel.name)names.set(feedId,channel.name);
+   }
+   return Response.json({hours:hours.map(row=>({...row,feedName:names.get(row.feedId)}))});
   }
   if(url.pathname==='/api/admin/site/cnc-proxies'&&request.method==='GET'){
    return Response.json({ips:cncProxyPicker?.ips||[]});

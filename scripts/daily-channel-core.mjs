@@ -57,7 +57,8 @@ if(fixture){
   const open=configured.map(channel=>verified.get(channel.id))
    .filter(channel=>channel&&channel!==premium&&!channel.locked);
   const local=languageByRegion[countryRegions.get(String(fixture.country||'').trim().toLowerCase())];
-  const english=open.find(channel=>feedLanguage(channel)==='en');
+  const english=open.filter(channel=>feedLanguage(channel)==='en')
+   .sort((a,b)=>(a.bitrateMbps??Infinity)-(b.bitrateMbps??Infinity))[0];
   const localFeed=open.find(channel=>local&&local!=='en'&&feedLanguage(channel)===local)
    ||open.find(channel=>feedLanguage(channel)&&feedLanguage(channel)!=='en');
   return [english,localFeed,premium&&{...premium,adminLocked:true,locked:true}].filter(Boolean);

@@ -299,7 +299,7 @@ function rememberFinishedMatch(fixture){
 }
 function lineupSettings(fixture,settings){
  const id=fixtureIdentity(fixture);
- return JSON.stringify([fixture.sport==='fight'?'fight-manual-v1':'language-lineup-v1',settings.streams?.[id]||{},settings.streamOrder?.[id]||[]]);
+ return JSON.stringify([fixture.sport==='fight'?'fight-manual-v1':'language-lineup-v2',settings.streams?.[id]||{},settings.streamOrder?.[id]||[]]);
 }
 function savedLineup(key,fixture,settings){
  const entry=database.lineups?.[key];
