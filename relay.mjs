@@ -17,17 +17,31 @@ export function publicAddress(address) {
   return false;
 }
 function fail(message, status = 400) { return Object.assign(new Error(message), { status }); }
+const playzMediaHost = '1blogsimo.linkpc.net';
+const playzBridgeOrigin = 'http://13.140.224.57:8095';
+function playzBridgeMedia(url, root) {
+  if (url.origin !== playzBridgeOrigin) return false;
+  if (url.pathname === '/d/live.m3u8') {
+    return [...url.searchParams.keys()].join() === 't' && /^[\w-]{1,4096}$/.test(url.searchParams.get('t') || '');
+  }
+  return !root && !url.search && /^\/d\/(?:lm\/[\w-]+\/\d+\.m3u8|s\/[\w-]+\/\d+\/[\w-]+\.(?:m4s|mp4)|i\/[\w-]+\/\d+\/[\w-]+\.mp4)$/.test(url.pathname);
+}
 export function mediaTarget(value, root = false) {
   const url = new URL(value);
   const host = url.hostname.replace(/^\[|\]$/g, '');
-  if (url.username || url.password || url.port || url.hash) throw fail('Invalid media address');
+  if (url.username || url.password || url.hash) throw fail('Invalid media address');
+  if (playzBridgeMedia(url, root)) return url;
+  if (url.port) throw fail('Invalid media address');
   if (root) {
     const old=url.protocol==='https:'&&host==='vps-65a08dc7.vps.ovh.ca'&&/^\/(?:svt|trtv|d4k|dino|cloud)\/hls\/\d+\.m3u8$/i.test(url.pathname);
     const cnc=url.protocol==='https:'&&host==='sxcce.dpdns.org'&&/^\/live\/\d+\.m3u8$/.test(url.pathname)&&!url.search;
     const easyplay=url.origin==='http://85.137.55.250'&&!url.search&&/^\/live\/[^/]+\/[^/]+\/\d+\.m3u8$/.test(url.pathname);
     const pengu=url.origin==='https://pengu.uk'&&/^\/hls\/pengutv\/[\w-]+\/index\.m3u8$/.test(url.pathname)&&url.searchParams.has('psig')&&[...url.searchParams.keys()].every(k=>k==='psig');
     const stremverse=url.origin==='https://stremverse1.alwaysdata.net'&&/^\/sv-s\d+\/[a-f0-9]{32}\.m3u8$/.test(url.pathname)&&!url.search;
-    if(!old&&!cnc&&!easyplay&&!pengu&&!stremverse)throw fail('Use a direct IPTV HLS link from the configured provider');
+    const playz=url.protocol==='https:'&&host===playzMediaHost&&/\.m3u8$/i.test(url.pathname);
+    if(!old&&!cnc&&!easyplay&&!pengu&&!stremverse&&!playz)throw fail('Use a direct IPTV HLS link from the configured provider');
+  } else if(host===playzMediaHost){
+    if(url.protocol!=='https:'||!/\.(?:m3u8|ts|m4s|mp4|aac|key)$/i.test(url.pathname))throw fail('Media path blocked',502);
   } else if(host==='iptv.pxxl.pro'){
     if(url.protocol!=='https:'||url.search||!/^\/stream\/(?:[a-z0-9-]+\/[a-z0-9-]+|league-[a-z0-9-]+)\.ts$/.test(url.pathname))throw fail('Media path blocked',502);
   } else if(host==='stremverse1.alwaysdata.net'){
@@ -323,14 +337,15 @@ export function createRelay({ secret, apiKey, allowedOrigins = [], ttlSeconds = 
   }
   async function createSession(data) {
     const url = target(data.url, true);
-    if (localTestMedia && (url.origin !== 'https://sxcce.dpdns.org' ||
+    const playzBridge = playzBridgeMedia(url, true);
+    if (localTestMedia && !playzBridge && (url.origin !== 'https://sxcce.dpdns.org' ||
         !/^\/live\/\d+\.m3u8$/.test(url.pathname) || url.search)) {
       throw fail('Paste a direct CNCverse stream URL');
     }
     const requestedProxy = data.proxyIndex;
     const stream = allocateCncProxy && url.hostname === 'sxcce.dpdns.org' ? url.href : undefined;
     if (stream && requestedProxy !== undefined) throw fail('The backend assigns a proxy at playback');
-    if (!stream && (localTestMedia || requestedProxy !== undefined) &&
+    if (!stream && ((localTestMedia && !playzBridge) || requestedProxy !== undefined) &&
         ((!localTestMedia && url.hostname !== 'sxcce.dpdns.org') ||
         !Number.isInteger(requestedProxy) || requestedProxy < 0 || requestedProxy >= cncProxies.length)) {
       throw fail(localTestMedia ? 'Select a configured proxy' : 'Select a configured proxy and a direct CNC HLS link');
