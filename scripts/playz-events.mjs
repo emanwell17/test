@@ -3,7 +3,7 @@ import { mediaTarget } from '../relay.mjs';
 
 const sports = new Map([
   ['football', 'football'], ['basketball', 'basketball'], ['hockey', 'hockey'],
-  ['cricket', 'cricket'], ['tennis', 'tennis'], ['boxing', 'fight'],
+  ['snooker', 'billiards'], ['darts', 'darts'], ['sailing', 'other'], ['cricket', 'cricket'], ['tennis', 'tennis'], ['boxing', 'fight'],
   ['mixed martial arts', 'fight'], ['wwe', 'fight'], ['motorsport', 'motor-sports'],
 ]);
 const catalog = '/catalog/tv/cnc_PlayZTVLiveEvents_tv';
@@ -21,8 +21,9 @@ export function playzEvent(meta) {
     const {eventId,eventInfo:info} = JSON.parse(decoded.slice(separator + 2));
     const sport = sports.get(String(info?.eventCat || '').toLowerCase());
     const start = time(info?.startTime), end = time(info?.endTime);
-    if (eventId == null || !sport || !team(info?.teamA) || !team(info?.teamB) || !Number.isFinite(start)) return null;
-    return {id, key:hash(JSON.stringify([sport,eventId,start])), home:info.teamA, away:info.teamB, sport, start, end,
+    if (eventId == null || !sport || !team(info?.teamA) || !Number.isFinite(start)) return null;
+    return {id, key:hash(JSON.stringify([sport,eventId,start])), home:info.teamA, away:team(info.teamA)===team(info.teamB)?"":(info.teamB || ""), sport, start, end,
+      league:info.eventName || info.eventCat, homeLogo:info.teamAFlag || "", awayLogo:info.teamBFlag || "",
       live:String(meta.name || '').startsWith('🔴')};
   } catch { return null; }
 }
@@ -33,10 +34,12 @@ export function matchesPlayzFixture(event, fixture) {
 }
 
 export function createPlayzEvents({manifest, request=fetch, now=Date.now}) {
-  let snapshot, pending;
+  let snapshot, pending, retryAt=0;
   const sources=new Map();
   async function get(url) {
+    if(now()<retryAt)throw Error('PlayZTV request cooldown');
     const response=await request(url,{signal:AbortSignal.timeout(5000),redirect:'error'});
+    if(response.status===429)retryAt=now()+Math.max(60,Number(response.headers?.get('retry-after'))||60)*1000;
     if(!response.ok)throw Object.assign(Error('PlayZTV is temporarily unavailable'),{status:502});
     return response.json();
   }
@@ -80,12 +83,12 @@ export function createPlayzEvents({manifest, request=fetch, now=Date.now}) {
       }
       return urls;
     })();
-    sources.set(event.key,{expires:now()+15000,pending});
+    sources.set(event.key,{expires:now()+60000,pending});
     if(sources.size>400)sources.delete(sources.keys().next().value);
     return pending.catch(error=>{if(sources.get(event.key)?.pending===pending)sources.delete(event.key);throw error;});
   }
   return {
-    async catalog(){return (await events()).map(({sport,home,away,start})=>({sport,home,away,start}));},
+    async catalog(){return (await events()).filter(event=>!ended(event)).map(({id,...event})=>event);},
     async lineup(fixture) {
       const event=(await events()).find(item=>matchesPlayzFixture(item,fixture));
       if(!event)return null;
