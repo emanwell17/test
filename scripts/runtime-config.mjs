@@ -56,6 +56,6 @@ export async function configuredCncManifest(){
  }
  if(!value)return null;
  const url=new URL(value);
- if(url.origin!=='https://cncverse.dpdns.org'||!/^\/u\/[a-f0-9]{32}\/manifest\.json$/.test(url.pathname)||url.search||url.hash||url.username||url.password)throw Error('Invalid CNC manifest configuration');
+ if(url.origin!=='https://cncverse.dpdns.org'||!/^\/u\/(?:[a-f0-9]{32}|p_[a-z0-9]{1,64})\/manifest\.json$/.test(url.pathname)||url.search||url.hash||url.username||url.password)throw Error('Invalid CNC manifest configuration');
  return url.href;
 }

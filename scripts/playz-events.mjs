@@ -45,7 +45,7 @@ export function createPlayzEvents({manifest, request=fetch, now=Date.now}) {
   }
   async function base() {
     const url=new URL(await manifest());
-    if(url.origin!=='https://cncverse.dpdns.org'||!/^\/u\/[a-f0-9]{32}\/manifest\.json$/.test(url.pathname)||url.search||url.hash||url.username||url.password)throw Error('Invalid PlayZTV manifest configuration');
+    if(url.origin!=='https://cncverse.dpdns.org'||!/^\/u\/(?:[a-f0-9]{32}|p_[a-z0-9]{1,64})\/manifest\.json$/.test(url.pathname)||url.search||url.hash||url.username||url.password)throw Error('Invalid PlayZTV manifest configuration');
     return url.origin+url.pathname.slice(0,-14);
   }
   async function events() {

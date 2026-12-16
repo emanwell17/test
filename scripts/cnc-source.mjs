@@ -12,7 +12,7 @@ export function cncMediaUrl(value){
  if(rebelMediaUrl(value))return value;
  if(process.env.PLAYBACK_PROVIDER==='stremverse')return stremverseReference(value);
  if(process.env.PLAYBACK_PROVIDER==='pengu')return penguReference(value);
- try{const u=new URL(value);if(u.origin==='https://cncverse.dpdns.org'&&!u.username&&!u.password&&!u.search&&!u.hash&&/^\/u\/[a-f0-9]{32}\/stream\/tv\/cnc%3A[A-Za-z0-9%_=-]+\.json$/.test(u.pathname))return u.href;}catch{}
+ try{const u=new URL(value);if(u.origin==='https://cncverse.dpdns.org'&&!u.username&&!u.password&&!u.search&&!u.hash&&/^\/u\/(?:[a-f0-9]{32}|p_[a-z0-9]{1,64})\/stream\/tv\/cnc%3A[A-Za-z0-9%_=-]+\.json$/.test(u.pathname))return u.href;}catch{}
  if(process.env.PLAYBACK_PROVIDER==='easyplay')return null;
  try{const u=new URL(value);return u.origin==='https://sxcce.dpdns.org'&&!u.username&&!u.password&&!u.search&&!u.hash&&/^\/live\/\d+\.m3u8$/.test(u.pathname)?u.href:null;}catch{return null;}
 }
