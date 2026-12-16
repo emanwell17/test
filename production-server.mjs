@@ -53,9 +53,6 @@ await new Promise((resolve,reject)=>{internal.once('error',reject);internal.list
 await startRestreamServer({onInputFailure:invalidateDailyPlayback});
 const stopPreparation=startDailyPreparation({screenFeeds});
 const {adminApi}=await import('./scripts/admin-api.mjs');
-const {adminSettings,fixtureDisabled}=await import('./scripts/admin-store.mjs');
-const {createPlayzEvents}=await import('./scripts/playz-events.mjs');
-const playz=createPlayzEvents({manifest:()=>process.env.PLAYZ_MANIFEST_URL||process.env.CNC_MANIFEST_URL});
 const {adminPlaylist,adminEventChannels}=await import('./scripts/daily-channels.mjs');
 const send=(res,status,data,cors={})=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store',...cors});res.end(JSON.stringify(data));};
 const publicServer=http.createServer(async(req,res)=>{
@@ -89,21 +86,15 @@ const publicServer=http.createServer(async(req,res)=>{
    const fixture=Object.fromEntries(url.searchParams);
    const allowedSports=new Set(['football','basketball','american-football','hockey','baseball','motor-sports','fight','tennis','rugby','golf','billiards','afl','darts','cricket','other']);
    if(!fixture.home||fixture.home.length>200||typeof fixture.away!=='string'||fixture.away.length>200||!allowedSports.has(fixture.sport)||!/^\d{13}$/.test(fixture.start||'')||String(fixture.eventId||'').length>250){send(res,400,{error:'Invalid fixture'},cors);return;}
-   if(fixtureDisabled(fixture,await adminSettings())){send(res,200,{channels:[],complete:true},cors);return;}
-   send(res,200,await playz.lineup(fixture),cors);return;
+   send(res,200,await listDailyChannels(fixture,{screenFeeds}),cors);return;
   }
   if(url.pathname==='/api/matches/playback'&&req.method==='POST'){
    let text='';for await(const chunk of req){text+=chunk;if(text.length>2048)throw Error('Request too large');}
    const {matchKey,channelId}=JSON.parse(text);
    if(!/^[a-f0-9]{24}$/.test(matchKey||'')||!/^[a-f0-9]{24}$/.test(channelId||'')){send(res,400,{error:'Invalid channel'},cors);return;}
-   const settings=await adminSettings();
-   const playback=await playz.play(matchKey,channelId,options=>relay.createSession(options),event=>!fixtureDisabled(event,settings));
-   if(!playback){send(res,404,{error:'Stream is not available yet'},cors);return;}
-   const {path,...session}=playback;
-   send(res,200,{...session,url:new URL(path,publicOrigin).href},cors);return;
+   send(res,200,await playDailyChannel(matchKey,channelId,await localPremiumAccess(req.headers),{screenFeeds}),cors);return;
   }
   if(url.pathname==='/api/tv/channels'&&req.method==='GET'){
-   if(url.searchParams.get('catalog')==='playz'){send(res,200,{events:await playz.catalog()},cors);return;}
    send(res,200,{channels:await listCncTvChannels()},cors);return;
   }
   const tvPlayback=url.pathname.match(/^\/api\/tv\/channels\/([a-f0-9]{24})\/playback$/);
