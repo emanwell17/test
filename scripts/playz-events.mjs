@@ -33,6 +33,14 @@ export function matchesPlayzFixture(event, fixture) {
     team(event.home) === team(fixture.home) && team(event.away) === team(fixture.away);
 }
 
+export function streamChannelName(stream) {
+  const title=String(stream.title || stream.description || '');
+  const tagged=title.split(/\r?\n/).map(line=>line.match(/^\s*🏷️?\s*(.+)$/)?.[1]?.trim()).find(Boolean);
+  if(tagged)return tagged;
+  const name=String(stream.name || '').trim();
+  if(name && !/CNCVerse|PlayZTVProvider|PlayZTV Live Events/i.test(name))return name;
+  return 'Stream';
+}
 export function createPlayzEvents({manifest, request=fetch, now=Date.now}) {
   let snapshot, pending, retryAt=0;
   const sources=new Map();
@@ -67,8 +75,8 @@ export function createPlayzEvents({manifest, request=fetch, now=Date.now}) {
     }).finally(()=>{pending=null;});
     return pending;
   }
-  function channel(event) {
-    return {id:event.key,name:'PlayZTV Live Events',provider:'PlayZTV',locked:false};
+  function channel(feed) {
+    return {id:feed.id,name:feed.name,provider:'PlayZTV',locked:false};
   }
   const ended=event=>Number.isFinite(event.end)&&event.end<=now();
   async function feeds(event) {
@@ -79,11 +87,18 @@ export function createPlayzEvents({manifest, request=fetch, now=Date.now}) {
       const urls=[];
       for(const stream of Array.isArray(response.streams)?response.streams:[]){
         if(typeof stream.url!=='string'||!stream.url.startsWith('http://13.140.224.57:8095/')||stream.behaviorHints?.proxyHeaders)continue;
-        try{urls.push(mediaTarget(stream.url,true).href);}catch{}
+        try{
+          const url=mediaTarget(stream.url,true).href;
+          const name=streamChannelName(stream);
+          // Use the channel label, not an expiring URL, for the public identity.
+          const ordinal=urls.filter(feed=>feed.name===name).length;
+          if(urls.some(feed=>feed.url===url))continue;
+          urls.push({id:hash(JSON.stringify([event.key,name,ordinal])),name,url});
+        }catch{}
       }
       return urls;
     })();
-    sources.set(event.key,{expires:now()+60000,pending});
+    sources.set(event.key,{expires:now()+15000,pending});
     if(sources.size>400)sources.delete(sources.keys().next().value);
     return pending.catch(error=>{if(sources.get(event.key)?.pending===pending)sources.delete(event.key);throw error;});
   }
@@ -93,19 +108,16 @@ export function createPlayzEvents({manifest, request=fetch, now=Date.now}) {
       const event=(await events()).find(item=>matchesPlayzFixture(item,fixture));
       if(!event)return null;
       if(ended(event))return {key:event.key,channels:[],complete:true,eventEnded:true};
-      const ready=await feeds(event).catch(()=>[]);
-      return {key:event.key,channels:ready.length?[channel(event)]:[],complete:true};
+      const ready=await feeds(event);
+      return {key:event.key,channels:ready.map(channel),complete:true};
     },
     async play(matchKey,channelId,createSession,canPlay=()=>true) {
       const event=(await events()).find(item=>item.key===matchKey);
-      if(!event||channelId!==event.key||ended(event)||!await canPlay(event))return null;
-      for(const url of await feeds(event)){
-        try{
-          const session=await createSession({url,validate:true});
-          return {...session,...channel(event)};
-        }catch{}
-      }
-      return null;
+      if(!event||ended(event)||!await canPlay(event))return null;
+      const selected=(await feeds(event)).find(feed=>feed.id===channelId);
+      if(!selected)return null;
+      const session=await createSession({url:selected.url,validate:true});
+      return {...session,...channel(selected)};
     },
   };
 }
