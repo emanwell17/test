@@ -200,8 +200,29 @@ export function createCncProxyAllocator(size, {now = Date.now, idleMs = 60000} =
   return allocate;
 }
 
-export function createRelay({ secret, apiKey, allowedOrigins = [], ttlSeconds = 600, cacheBytes = 64 * 1024 * 1024, segmentGraceMs, maxConcurrent=64, prefetchSegments=true, fetcher = fetchMedia, now = Date.now, cncProxies = loadCncProxyPool(process.env.SCOREZONE_CNC_PROXY_FILE), localTestMedia = false, mediaPrefix = '/hls', allocateCncProxy, onMediaFailure } = {}) {
-  const target = localTestMedia ? localTestMediaTarget : mediaTarget;
+export function createRelay({ secret, apiKey, allowedOrigins = [], ttlSeconds = 600, cacheBytes = 64 * 1024 * 1024, segmentGraceMs, maxConcurrent=64, prefetchSegments=true, fetcher = fetchMedia, now = Date.now, cncProxies = loadCncProxyPool(process.env.SCOREZONE_CNC_PROXY_FILE), localTestMedia = false, mediaPrefix = '/hls', allocateCncProxy, onMediaFailure, iptvProxyOrigin = process.env.SCOREZONE_IPTV_PROXY_ORIGIN } = {}) {
+  let trustedOrigin;
+  if(iptvProxyOrigin){
+    const u=new URL(iptvProxyOrigin);
+    if(u.username||u.password||u.pathname!=='/'||u.search||u.hash||!(u.protocol==='https:'||u.origin==='http://iptv-hls-proxy.pxxl.internal'||(u.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(u.hostname))))throw Error('Invalid IPTV proxy origin');
+    trustedOrigin=u.origin;
+  }
+  function trustedProxy(value,root=false){
+    try{
+      const u=new URL(value);
+      if(!trustedOrigin||u.origin!==trustedOrigin||u.username||u.password||u.search||u.hash||u.pathname.includes('..'))return null;
+      if(!/^\/(?:p|ss|hu)\/[A-Za-z0-9_%./-]+$/.test(u.pathname)||(root&&!/\.m3u8$/.test(u.pathname)))return null;
+      return u;
+    }catch{return null;}
+  }
+  const target=(value,root=false)=>trustedProxy(value,root)||(localTestMedia?localTestMediaTarget(value):mediaTarget(value,root));
+  async function fetchTrusted(url){
+    const response=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(30000)});
+    if(!response.ok)throw fail(`IPTV proxy returned HTTP ${response.status}`,response.status>=500?502:response.status);
+    const chunks=[];let size=0;
+    for await(const chunk of response.body){size+=chunk.length;if(size>32*1024*1024)throw fail('Invalid upstream response',502);chunks.push(Buffer.from(chunk));}
+    return {url,body:Buffer.concat(chunks),type:response.headers.get('content-type')||'application/octet-stream'};
+  }
   if (String(secret || '').length < 32 || String(apiKey || '').length < 24 || String(secret).startsWith('replace-with') || String(apiKey).startsWith('replace-with')) throw new Error('Configure RELAY_SECRET (32+ characters) and SESSION_API_KEY (24+ characters)');
   const key = createHash('sha256').update(secret).digest(), cache = new Map(), pending = new Map(), tokens = new Map();
   const expectedKey = createHash('sha256').update(apiKey).digest();
@@ -286,7 +307,7 @@ export function createRelay({ secret, apiKey, allowedOrigins = [], ttlSeconds = 
       target(url);
       const dispatcher = cncProxies[proxyIndex];
       if (proxyIndex !== undefined && !dispatcher) throw fail('CNC playback proxy unavailable', 503);
-      const result = dispatcher ? await fetcher(url, 0, {dispatcher, localTestMedia}) : await fetcher(url);
+      const result = trustedProxy(url) ? await fetchTrusted(url) : dispatcher ? await fetcher(url, 0, {dispatcher, localTestMedia}) : await fetcher(url);
       if (dispatcher && Buffer.isBuffer(result.body)) countFeed(stream, 'upstreamBytes', result.body.length);
       if (!Buffer.isBuffer(result.body) || result.body.length > 32 * 1024 * 1024) throw fail('Invalid upstream response', 502);
       const playlist = result.body.subarray(0, 7).toString() === '#EXTM3U';
@@ -338,14 +359,14 @@ export function createRelay({ secret, apiKey, allowedOrigins = [], ttlSeconds = 
   async function createSession(data) {
     const url = target(data.url, true);
     const playzBridge = playzBridgeMedia(url, true);
-    if (localTestMedia && !playzBridge && (url.origin !== 'https://sxcce.dpdns.org' ||
+    if (localTestMedia && !playzBridge && !trustedProxy(data.url,true) && (url.origin !== 'https://sxcce.dpdns.org' ||
         !/^\/live\/\d+\.m3u8$/.test(url.pathname) || url.search)) {
       throw fail('Paste a direct CNCverse stream URL');
     }
     const requestedProxy = data.proxyIndex;
     const stream = allocateCncProxy && url.hostname === 'sxcce.dpdns.org' ? url.href : undefined;
     if (stream && requestedProxy !== undefined) throw fail('The backend assigns a proxy at playback');
-    if (!stream && ((localTestMedia && !playzBridge) || requestedProxy !== undefined) &&
+    if (!stream && ((localTestMedia && !playzBridge && !trustedProxy(data.url,true)) || requestedProxy !== undefined) &&
         ((!localTestMedia && url.hostname !== 'sxcce.dpdns.org') ||
         !Number.isInteger(requestedProxy) || requestedProxy < 0 || requestedProxy >= cncProxies.length)) {
       throw fail(localTestMedia ? 'Select a configured proxy' : 'Select a configured proxy and a direct CNC HLS link');

@@ -9,6 +9,7 @@ import {managed,cncProxyConfigured,dataRoot,publicOrigin,localFrontendOrigin,ses
 import {pathToFileURL} from 'node:url';
 import {join,sep} from 'node:path';
 import {createHash} from 'node:crypto';
+import {iptvProxyChannels,iptvProxyOrigin,iptvProxyUrl,iptvProxyPlaylist} from './iptv-hls-source.mjs';
 import {streamTier,excludedCodec,isFourK} from '../shared/stream-tier.js';
 import {addonFixture} from '../src/addon-fixture.js';
 import {catalogApi} from './catalog-api.mjs';
@@ -25,6 +26,7 @@ const sports={football:'soccer',basketball:'basketball','american-football':'ame
 const day=(time=Date.now())=>new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Lagos',year:'numeric',month:'2-digit',day:'2-digit'}).format(time);
 let loaded, database, preparing, timer, resources, resourcePending;
 const cacheVersion = 21;
+const proxyOnly=process.env.PLAYBACK_PROVIDER==='iptv-proxy';
 const cncOnly=process.env.SCOREZONE_CNC_ONLY==='true';
 const cncDirectRelay=managed&&cncOnly&&Boolean(localFrontendOrigin||cncProxyConfigured);
 const directCnc=value=>typeof value==='string'&&/^https:\/\/sxcce\.dpdns\.org\/live\/\d+\.m3u8$/.test(value);
@@ -47,10 +49,10 @@ async function load(){
     database.version=cacheVersion;
    }
   }catch{database={version:cacheVersion,day:'',matches:{},completedSports:[]};}
-  const provider=await configuredCncManifest()?(process.env.PLAYBACK_PROVIDER==='stremverse'?'stremverse-v1':process.env.PLAYBACK_PROVIDER==='pengu'?'pengu-v2':process.env.PLAYBACK_PROVIDER==='easyplay'?'easyplay':'cnc'):'flixnest';
+  const provider=proxyOnly?'iptv-proxy':await configuredCncManifest()?(process.env.PLAYBACK_PROVIDER==='stremverse'?'stremverse-v1':process.env.PLAYBACK_PROVIDER==='pengu'?'pengu-v2':process.env.PLAYBACK_PROVIDER==='easyplay'?'easyplay':'cnc'):'flixnest';
   if(database.sourceProvider!==provider){
    database.lineups={};
-   for(const record of Object.values(database.matches)){record.channels=(record.channels||[]).filter(channel=>provider!=='flixnest'?cncMediaUrl(channel.url):flixChannelUrl(channel.url));record.preparedDay='';}
+   for(const record of Object.values(database.matches)){record.channels=(record.channels||[]).filter(channel=>proxyOnly?channel.provider==='IPTV HLS Proxy'&&Boolean(iptvProxyUrl(channel.url)):provider!=='flixnest'?cncMediaUrl(channel.url):flixChannelUrl(channel.url));record.preparedDay='';}
    database.sourceProvider=provider;database.completedSports=[];
   }
   if(provider!=='flixnest'&&database.matchingPolicy!==cncMatchingSource){
@@ -236,11 +238,17 @@ async function addonChannelFallback(fixture){
  return job;
 }
 export async function adminPlaylist(options){
+ if(proxyOnly)return iptvProxyPlaylist(options);
  const index=await loadPlaylist(options);
  return [...index.values()].flat();
 }
 const flixChannelUrl=value=>{try{const u=new URL(value);return u.origin==='https://live.flixnest.app'&&!u.username&&!u.password&&/^\/u\/[A-Za-z0-9_.-]+\/live\/stream\/[^/]+\.m3u8$/.test(u.pathname);}catch{return false;}};
 export async function adminEventChannels(fixture){
+ if(proxyOnly){
+  const channels=await iptvProxyChannels(fixture);
+  return {broadcasters:channels.map(({name,url,...channel})=>({name,channels:[{...channel,name}]}))};
+ }
+
  const cnc=Boolean(await configuredCncManifest());
  const source=await inputs(),event=matchDaddyEvent(source.events,fixture);
  const names=(event?.channels||[]).map(channel=>channel.name);
@@ -256,7 +264,7 @@ export async function configuredChannels(fixture,channels,{playlist=adminPlaylis
  const rules={...(settings.streams[fixtureIdentity(fixture)]||{})};
  const useSportsGuide=rebelSport(fixture.sport);
  const cnc=Boolean(await configuredCncManifest());
- const allowed=channel=>(useSportsGuide&&rebelSportsEntry(fixture.sport,channel))||(cncOnly?directCnc(channel.url):Boolean(rebelMediaUrl(channel.url))||(cnc?Boolean(cncMediaUrl(channel.url)):flixChannelUrl(channel.url)));
+ const allowed=channel=>proxyOnly?channel.provider==='IPTV HLS Proxy'&&Boolean(iptvProxyUrl(channel.url)):(useSportsGuide&&rebelSportsEntry(fixture.sport,channel))||(cncOnly?directCnc(channel.url):Boolean(rebelMediaUrl(channel.url))||(cnc?Boolean(cncMediaUrl(channel.url)):flixChannelUrl(channel.url)));
  const entries=new Map(channels.filter(allowed).map(channel=>[channel.id,channel]));
  const aliases=new Map();let replacements;
  const additions=Object.entries(rules).filter(([id,rule])=>rule.enabled&&!entries.has(id));
@@ -311,6 +319,13 @@ function withAdminChannels(lineup,candidates,fixture,settings){
  const added=candidates.filter(channel=>enabled[channel.id]?.enabled&&!ids.has(channel.id));
  return [...lineup,...added];
 }
+function proxyLineup(channels){
+ const proxy=channels.filter(c=>c.provider==='IPTV HLS Proxy'&&iptvProxyUrl(c.url));
+ if(!proxy.length)return null;
+ if(proxyOnly)return proxy;
+ const open=proxy.filter(c=>!c.locked).slice(0,2),locked=proxy.find(c=>c.locked);
+ return [...open,...(locked?[locked]:[]),...channels.filter(c=>c.adminAdded&&!proxy.includes(c))];
+}
 export async function listDailyChannels(fixture,{includeUnreleased=false,screenFeeds}={}){
  const settings=await adminSettings();
  if(fixtureDisabled(fixture,settings))return {channels:[],match:null,complete:true};
@@ -318,6 +333,15 @@ export async function listDailyChannels(fixture,{includeUnreleased=false,screenF
  const saved=database.matches[fixtureKey(fixture)];
  if(!includeUnreleased&&(matchHasEnded(fixture)||saved?.streamEnded||saved&&matchHasEnded(saved.fixture))){
   return {key:fixtureKey(fixture),channels:[],match:saved?.match||null,complete:true,eventEnded:true};
+ }
+ if(proxyOnly){
+  const key=fixtureKey(fixture),channels=await iptvProxyChannels(fixture);
+  database.matches[key]={fixture,channels,match:null,playbackProvider:'iptv-proxy',preparedDay:day()};
+  void save().catch(()=>{});
+  const configured=await configuredChannels(fixture,channels);
+  const lineup=proxyLineup(configured)||configured;
+  return {key,channels:lineup.map(({url,...channel})=>channel),match:null,complete:true,
+   waitingForEvent:!configured.length&&Number(fixture.start)>Date.now()};
  }
  const key=fixtureKey(fixture);
  const pinned=!includeUnreleased&&savedLineup(key,fixture,settings);
@@ -480,6 +504,7 @@ const resolveSelectedPengu=createPenguResolver();
 const resolveSelectedStremverse=createStremverseResolver();
 const sourceExpiry=url=>penguExpiry(url)||flixTokenExpiry(url);
 async function resolveSource(stableUrl,reference){
+ if(reference.provider==='IPTV HLS Proxy'&&iptvProxyUrl(stableUrl))return stableUrl;
  if(rebelMediaUrl(stableUrl))return stableUrl;
  if(cncOnly){if(directCnc(stableUrl))return stableUrl;throw Error('A direct CNCverse stream is required');}
  if(process.env.PLAYBACK_PROVIDER==='stremverse')return resolveSelectedStremverse(stableUrl,reference);
@@ -503,6 +528,13 @@ async function issueRelaySession(url,expiresAt,{local=false}={}){
 const sharedVideo=()=>false;
 const selectedReferences=new Map();
 async function createSession(url,reference){
+ if(reference.provider==='IPTV HLS Proxy'&&iptvProxyUrl(url)){
+  await ensureLocalRelay();
+  const ticket=await issueRelaySession(url,undefined,{local:true});
+  relaySources.set(reference.id,url);
+  return {url:publicOrigin+ticket.path,expiresAt:ticket.expiresAt};
+ }
+
  if(rebelMediaUrl(url)){
   await ensureLocalRestream();
   const r=await fetch(`${restreamInternalOrigin}/api/sessions`,{method:'POST',headers:{Authorization:`Bearer ${await sessionApiKey()}`,'Content-Type':'application/json'},body:JSON.stringify({channelId:reference.id,sourceUrl:url}),signal:AbortSignal.timeout(10000)});
@@ -539,9 +571,17 @@ async function cncTvEntries(){
  return entries.filter(entry=>directCnc(entry.url)&&!excludedCodec(entry)&&!streamTier(entry).locked);
 }
 export async function listCncTvChannels(){
+if(proxyOnly)return (await iptvProxyPlaylist()).filter(channel=>!streamTier(channel).locked).map(({id,name,provider})=>({id,name,provider}));
+
  return (await cncTvEntries()).map(({id,name})=>({id,name,provider:'CNCverse'}));
 }
 export async function playCncTvChannel(channelId){
+ if(proxyOnly){
+  const channel=(await iptvProxyPlaylist()).find(entry=>entry.id===channelId&&!streamTier(entry).locked);
+  if(!channel)throw Object.assign(Error('Channel unavailable'),{status:404});
+  return resolvePlayback(channel);
+ }
+
  const channel=(await cncTvEntries()).find(entry=>entry.id===channelId);
  if(!channel){const error=Error('CNCverse channel unavailable');error.status=404;throw error;}
  return resolvePlayback(channel);
@@ -553,25 +593,29 @@ export function invalidateDailyPlayback(channelId,sourceUrl){
 }
 export async function playDailyChannel(matchKey,channelId,access=null,{screenFeeds}={}){
  await load();const record=database.matches[matchKey];
+ if(proxyOnly&&record?.playbackProvider!=='iptv-proxy')throw Object.assign(Error('Channel unavailable'),{status:404});
  if(record&&(record.streamEnded||matchHasEnded(record.fixture)))throw Object.assign(Error('This event has ended.'),{status:410});
  const opensAt=record&&playbackAvailableAt(record.fixture);
- if(opensAt)throw Object.assign(Error('Streams open 10 minutes before kickoff.'),{status:425,playbackAvailableAt:opensAt});
+ if(opensAt&&!proxyOnly)throw Object.assign(Error('Streams open 10 minutes before kickoff.'),{status:425,playbackAvailableAt:opensAt});
  const cached=recordMatchesSource(record)?record?.channels||[]:[];
  const channels=record&&(rebelSport(record.fixture.sport)?cached:prioritizeChannels(cached));
  const settings=await adminSettings();
  if(record&&fixtureDisabled(record.fixture,settings))throw Error('Unknown channel');
- const pinned=record&&savedLineup(matchKey,record.fixture,settings);
+ const pinned=proxyOnly?null:record&&savedLineup(matchKey,record.fixture,settings);
  let reference=pinned?.find(c=>c.id===channelId);
  if(!pinned){
   const configured=record?await configuredChannels(record.fixture,channels):[];
-  const screened=screenFeeds?screenFeeds(configured):{checking:false,channels:configured};
+  const screened=proxyOnly?{checking:false,channels:configured}:screenFeeds?screenFeeds(configured):{checking:false,channels:configured};
   const manualFightChannel=record?.fixture.sport==='fight'&&settings.streams?.[fixtureIdentity(record.fixture)]?.[channelId]?.enabled===true;
-  reference=(manualFightChannel&&configured.find(channel=>channel.id===channelId))||!screened.checking&&withAdminChannels(matchChannelLineup(screened.channels,[],screenFeeds?record?.fixture:undefined,configured),screened.channels,record?.fixture||{},settings).find(c=>c.id===channelId);
+  reference=proxyOnly?configured.find(c=>c.id===channelId):(manualFightChannel&&configured.find(channel=>channel.id===channelId))||!screened.checking&&withAdminChannels(matchChannelLineup(screened.channels,[],screenFeeds?record?.fixture:undefined,configured),screened.channels,record?.fixture||{},settings).find(c=>c.id===channelId);
  }
  if(!reference || excludedCodec(reference))throw Error('Unknown channel');
  if(streamTier(reference).locked && (!access?.premium || access.expiresAt<=Date.now())){const error=Error('Premium required');error.status=403;throw error;}
  let session=await resolvePlayback(reference);
- if(streamTier(reference).locked && !rebelMediaUrl(reference.url) && (cncDirectRelay||process.env.PLAYBACK_PROVIDER==='stremverse'||managed&&!sharedVideo())){
+ if(streamTier(reference).locked&&reference.provider==='IPTV HLS Proxy'){
+  const ticket=await issueRelaySession(reference.url,access.expiresAt,{local:true});
+  session={url:publicOrigin+ticket.path,expiresAt:ticket.expiresAt};
+ }else if(streamTier(reference).locked && !rebelMediaUrl(reference.url) && (cncDirectRelay||process.env.PLAYBACK_PROVIDER==='stremverse'||managed&&!sharedVideo())){
   const source=relaySources.get(reference.id);if(!source)throw Error('Select channel again');
   const local=cncDirectRelay||process.env.PLAYBACK_PROVIDER==='stremverse';
   const ticket=await issueRelaySession(source,access.expiresAt,{local});
@@ -645,6 +689,7 @@ export async function refreshMatchEndings(){
  if(changed)await save();
 }
 export function startDailyPreparation({screenFeeds}={}){
+ if(proxyOnly)return ()=>{};
  void prepareDailyChannels().catch(()=>{});
  timer=setInterval(()=>{void prepareDailyChannels().catch(()=>{});},5*60000);timer.unref();
  const warmed=new Map();
