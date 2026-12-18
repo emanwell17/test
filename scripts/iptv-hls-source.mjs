@@ -7,7 +7,7 @@ export function iptvProxyOrigin(value=process.env.SCOREZONE_IPTV_PROXY_ORIGIN){
  if(!value)return null;
  const u=new URL(value);
  if(u.username||u.password||u.pathname!=='/'||u.search||u.hash||
-  !(u.protocol==='https:'||u.origin==='http://iptv-hls-proxy.pxxl.internal'||(u.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(u.hostname))))throw Error('Invalid IPTV proxy origin');
+  !(u.protocol==='https:'||(u.protocol==='http:'&&(/^(?:[a-z0-9-]+\.)+pxxl\.internal$/.test(u.hostname)||['localhost','127.0.0.1','[::1]'].includes(u.hostname)))))throw Error('Invalid IPTV proxy origin');
  return u.origin;
 }
 export function iptvProxyUrl(value,origin=iptvProxyOrigin()){

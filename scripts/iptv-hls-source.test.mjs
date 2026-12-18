@@ -42,10 +42,10 @@ test('uses Soccer rather than the separate Football category',()=>{
 });
 
 test('accepts the configured Pxxl internal proxy origin',()=>{
- const origin='http://iptv-hls-proxy.pxxl.internal';
+ const origin='http://custom-proxy.pxxl.internal:8080';
  assert.equal(iptvProxyOrigin(origin),origin);
  assert.equal(iptvProxyUrl('/p/test/master.m3u8',origin),origin+'/p/test/master.m3u8');
- assert.throws(()=>iptvProxyOrigin('http://other.pxxl.internal'));
+ assert.throws(()=>iptvProxyOrigin('http://proxy.pxxl.internal.example.com'));
  assert.doesNotThrow(()=>createRelay({secret:'s'.repeat(32),apiKey:'k'.repeat(24),iptvProxyOrigin:origin}));
 });
 

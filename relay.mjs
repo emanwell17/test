@@ -204,7 +204,7 @@ export function createRelay({ secret, apiKey, allowedOrigins = [], ttlSeconds = 
   let trustedOrigin;
   if(iptvProxyOrigin){
     const u=new URL(iptvProxyOrigin);
-    if(u.username||u.password||u.pathname!=='/'||u.search||u.hash||!(u.protocol==='https:'||u.origin==='http://iptv-hls-proxy.pxxl.internal'||(u.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(u.hostname))))throw Error('Invalid IPTV proxy origin');
+    if(u.username||u.password||u.pathname!=='/'||u.search||u.hash||!(u.protocol==='https:'||(u.protocol==='http:'&&(/^(?:[a-z0-9-]+\.)+pxxl\.internal$/.test(u.hostname)||['localhost','127.0.0.1','[::1]'].includes(u.hostname)))))throw Error('Invalid IPTV proxy origin');
     trustedOrigin=u.origin;
   }
   function trustedProxy(value,root=false){
