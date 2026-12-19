@@ -5,12 +5,24 @@ import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
-test('proxy-only mode uses event sources and never falls back for unmatched games',async()=>{
+test('proxy-only mode uses event names to select HUHU playback and never falls back',async()=>{
  const directory=await mkdtemp(join(tmpdir(),'scorezone-proxy-test-'));
  const start=Date.now()+3600000;
  const upstream=http.createServer((req,res)=>{
-  assert.equal(req.url,'/api/events.json');
   res.setHeader('Content-Type','application/json');
+  if(req.url==='/epg.xml'){
+   const stamp=t=>new Date(t).toISOString().slice(0,19).replace(/\D/g,'')+' +0000';
+   const programme=(channel,title)=>`<programme channel="${channel}" start="${stamp(start)}" stop="${stamp(start+7200000)}"><title>${title}</title></programme>`;
+   res.end(`<tv>${programme('huhu-test','Manchester City vs Hull City')}${programme('huhu-test','Arsenal vs Chelsea')}${programme('huhu-extra','Arsenal vs Chelsea')}</tv>`);
+   return;
+  }
+  if(req.url==='/api/channels.json'){
+   const names=['UK Sports HD','Sports 2','Sports 3','Sports 4','Sports 5 4K','Extra Sports'];
+   res.end(JSON.stringify({channels:names.map((name,i)=>({src:'huhu',name,group:'United Kingdom',tvgId:i===0?'huhu-test':i===5?'huhu-extra':undefined,
+    sources:[{label:name,url:`/hu/huhu${i}/master.m3u8`}]}))}));
+   return;
+  }
+  assert.equal(req.url,'/api/events.json');
   res.end(JSON.stringify({events:[{name:'Arsenal vs Chelsea',category:'Soccer',start:Math.floor(start/1000),
    sources:[{label:'UK Sports HD',url:'/p/test/master.m3u8'},
     ...Array.from({length:4},(_,i)=>({label:'Sports '+(i+2)+(i===3?' 4K':''),url:'/p/test'+i+'/master.m3u8'}))]}]}));
@@ -25,11 +37,16 @@ test('proxy-only mode uses event sources and never falls back for unmatched game
   assert.equal(result.channels[0].name,'UK Sports HD');
   assert.equal(result.channels[0].provider,'IPTV HLS Proxy');
   assert.equal(result.channels[0].url,undefined);
-  assert.equal(result.channels.length,5);
+  assert.equal(result.channels.length,6);
+  assert.equal(result.channels[5].name,'Extra Sports');
+  const {iptvProxyChannels}=await import('./iptv-hls-source.mjs');
+  assert.ok((await iptvProxyChannels(fixture)).every(channel=>new URL(channel.url).pathname.startsWith('/hu/')));
   assert.equal(result.channels[4].locked,true);
   const unmatched=await listDailyChannels({...fixture,away:'Liverpool'});
   assert.equal(unmatched.complete,true);
   assert.deepEqual(unmatched.channels,[]);
+  const guideOnly=await listDailyChannels({...fixture,home:'Manchester City',away:'Hull City'});
+  assert.deepEqual(guideOnly.channels.map(channel=>channel.name),['UK Sports HD']);
  }finally{
   await new Promise(resolve=>upstream.close(resolve));
   await new Promise(resolve=>setTimeout(resolve,150));

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import {iptvProxyOrigin,iptvProxyUrl,matchIptvProxyEvents,iptvProxyChannels} from './iptv-hls-source.mjs';
+import {iptvProxyOrigin,iptvProxyUrl,matchIptvProxyEvents,iptvProxyChannels,selectHuhuPlayback} from './iptv-hls-source.mjs';
 import {createRelay} from '../relay.mjs';
 
 const start=Date.UTC(2026,11,18,16)/1000;
@@ -52,16 +52,21 @@ test('accepts the configured Pxxl internal proxy origin',()=>{
 test('catalog and signed relay play a local HLS fixture without exposing the upstream URL',async()=>{
  const upstream=http.createServer((req,res)=>{
   if(req.url==='/api/events.json'){res.setHeader('Content-Type','application/json');return res.end(JSON.stringify({events}));}
-  if(req.url==='/p/test/master.m3u8'){res.setHeader('Content-Type','application/vnd.apple.mpegurl');return res.end('#EXTM3U\n#EXTINF:6,\n/p/test/segment.ts\n');}
-  if(req.url==='/p/test/segment.ts'){res.setHeader('Content-Type','video/mp2t');return res.end(Buffer.from([0x47,1,2,3]));}
+  if(req.url==='/api/channels.json'){res.setHeader('Content-Type','application/json');return res.end(JSON.stringify({channels:[{src:'huhu',name:'Sports HD',group:'United Kingdom',sources:[{url:'/hu/unavailable/master.m3u8'},{url:'/hu/html/master.m3u8'},{url:'/hu/test/master.m3u8'}]}]}));}
+  if(req.url==='/hu/html/master.m3u8')return res.end('<html>Not a stream</html>');
+  if(req.url==='/hu/test/master.m3u8'){res.setHeader('Content-Type','application/vnd.apple.mpegurl');return res.end('#EXTM3U\n#EXTINF:6,\n/hu/test/segment.ts\n');}
+  if(req.url==='/hu/test/segment.ts'){res.setHeader('Content-Type','video/mp2t');return res.end(Buffer.from([0x47,1,2,3]));}
   res.writeHead(404);res.end();
  });
  const origin=await listen(upstream);
  const relay=createRelay({secret:'s'.repeat(32),apiKey:'k'.repeat(24),iptvProxyOrigin:origin,prefetchSegments:false});
  const server=http.createServer(relay);const base=await listen(server);
  try{
-  const [channel]=await iptvProxyChannels(fixture,{origin});
-  const ticket=await relay.createSession({url:channel.url,validate:false});
+  const channels=await iptvProxyChannels(fixture,{origin});
+  assert.equal(channels.length,1);
+  const url=await selectHuhuPlayback(channels[0].variantUrls,origin);
+  assert.equal(url,origin+'/hu/test/master.m3u8');
+  const ticket=await relay.createSession({url,validate:false});
   const playlist=await (await fetch(base+ticket.path)).text();
   assert.ok(playlist.startsWith('#EXTM3U'));assert.ok(!playlist.includes(origin));
   const path=playlist.split('\n').find(line=>line.startsWith('/hls/'));

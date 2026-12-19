@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
-import {matchDaddyEvent,matchesIptvEvent} from '../src/daddy-matching.js';
+import {channelIdentity,matchDaddyEvent,matchesIptvEvent,matchesSingleEvent} from '../src/daddy-matching.js';
 import {streamTier,excludedCodec} from '../shared/stream-tier.js';
+import {guideChannels,parseRebelGuide} from './rebel-source.mjs';
 
 // The proxy is an operator-managed service. Never accept its origin from a client.
 export function iptvProxyOrigin(value=process.env.SCOREZONE_IPTV_PROXY_ORIGIN){
@@ -52,6 +53,106 @@ export function matchIptvProxyEvents(events,fixture,origin){
  return [...result.values()];
 }
 let cached,pending;
+const huhuCatalog=new Map();
+const huhuGuides=new Map();
+async function huhuGuide(origin,fetcher,now){
+ const current=huhuGuides.get(origin);
+ if(current?.pending||current?.until>now())return current.pending||current.programmes;
+ const pending=(async()=>{
+  const response=await fetcher(origin+'/epg.xml',{signal:AbortSignal.timeout(15000),redirect:'error'});
+  if(!response.ok)throw Error('IPTV proxy guide unavailable');
+  const programmes=parseRebelGuide(await response.text()).filter(programme=>programme.channel.startsWith('huhu-'));
+  huhuGuides.set(origin,{programmes,until:now()+300000});
+  return programmes;
+ })().catch(()=>{
+  huhuGuides.set(origin,{programmes:[],until:now()+30000});
+  return [];
+ });
+ huhuGuides.set(origin,{pending});
+ return pending;
+}
+async function huhuChannels(origin,fetcher,now){
+ let entry=huhuCatalog.get(origin);
+ if(entry?.pending||entry?.until>now())return entry.pending||entry.channels;
+ entry={pending:null};
+ entry.pending=(async()=>{
+  const response=await fetcher(origin+'/api/channels.json',{signal:AbortSignal.timeout(15000),redirect:'error'});
+  if(!response.ok)throw Error('IPTV proxy TV catalog unavailable');
+  const data=await response.json();
+  if(!Array.isArray(data.channels))throw Error('Invalid IPTV proxy TV catalog');
+  const channels=data.channels.filter(channel=>channel?.src==='huhu'&&channel.name);
+  huhuCatalog.set(origin,{channels,until:now()+300000});
+  return channels;
+ })().catch(error=>{huhuCatalog.delete(origin);throw error;});
+ huhuCatalog.set(origin,entry);
+ return entry.pending;
+}
+
+const identity=name=>channelIdentity(name.replace(/^\s*(?:HD|FHD|UHD|SD|4K)\s*\|\s*/i,''));
+function collectHuhuChannels(candidates,origin,result){
+ for(const channel of candidates){
+  const identityName=identity(channel.name).name;
+  if(!identityName)continue;
+  for(const source of channel.sources||[]){
+   const url=iptvProxyUrl(source.url,origin);
+   if(!url||!new URL(url).pathname.startsWith('/hu/')||excludedCodec({name:source.label||channel.name}))continue;
+   const id=createHash('sha256').update(JSON.stringify(['huhu',identityName,channel.group])).digest('hex').slice(0,24);
+   const name=streamTier({name:source.label||channel.name}).locked&&!streamTier({name:channel.name}).locked
+    ? channel.name+' 4K' : channel.name;
+   const poster=typeof channel.logo==='string'&&/^https:\/\//i.test(channel.logo)?channel.logo:'';
+   const candidate=streamTier({id,name,url,group:channel.group,poster,provider:'IPTV HLS Proxy'});
+   const existing=result.get(id);
+   if(!existing||(existing.locked&&!candidate.locked)){
+    result.set(id,{...candidate,variantUrls:[url]});
+   }else if(existing.locked===candidate.locked&&!existing.variantUrls.includes(url)){
+    existing.variantUrls.push(url);
+   }
+  }
+ }
+}
+
+export function matchHuhuChannels(eventChannels,tvChannels,origin){
+ const result=new Map();
+ for(const event of eventChannels){
+  const wanted=identity(event.name);
+  if(!wanted.name)continue;
+  const candidates=tvChannels.filter(channel=>{
+   const actual=identity(channel.name);
+   const country=String(channel.group||'').trim().replace(/^United Kingdom$/i,'UK').replace(/^United States(?: of America)?$/i,'USA');
+   const region=actual.region||identity(country).region;
+   return actual.name===wanted.name&&(!wanted.region||region===wanted.region);
+  });
+  const groups=new Set(candidates.map(channel=>channel.group));
+  if(!wanted.region&&groups.size>1)continue;
+  collectHuhuChannels(candidates,origin,result);
+ }
+ return [...result.values()];
+}
+
+export async function selectHuhuPlayback(urls,origin,fetcher=fetch){
+ const deadline=AbortSignal.timeout(25000);
+ for(const value of urls){
+  if(deadline.aborted)break;
+  const url=iptvProxyUrl(value,origin);
+  if(!url||!new URL(url).pathname.startsWith('/hu/'))continue;
+  try{
+   const response=await fetcher(url,{redirect:'error',signal:AbortSignal.any([deadline,AbortSignal.timeout(6500)])});
+   if(response.status!==200){await response.body?.cancel();continue;}
+   const reader=response.body?.getReader();
+   if(!reader)continue;
+   try{
+    let prefix='';
+    while(prefix.length<16){
+     const {done,value}=await reader.read();
+     if(done)break;
+     prefix+=new TextDecoder().decode(value.subarray(0,16));
+     if(prefix.trimStart().startsWith('#EXTM3U'))return url;
+    }
+   }finally{await reader.cancel().catch(()=>{});}
+  }catch{}
+ }
+ throw Object.assign(Error('No HUHU source returned an HLS playlist'),{status:502});
+}
 async function proxyEvents({origin=iptvProxyOrigin(),fetcher=fetch,now=Date.now}={}){
  if(!origin)return [];
  if(!cached||cached.origin!==origin||cached.until<now()){
@@ -67,7 +168,30 @@ async function proxyEvents({origin=iptvProxyOrigin(),fetcher=fetch,now=Date.now}
 }
 export async function iptvProxyChannels(fixture,options={}){
  const origin=options.origin||iptvProxyOrigin();
- return matchIptvProxyEvents(await proxyEvents({...options,origin}),fixture,origin);
+ if(!origin)return [];
+ const fetcher=options.fetcher||fetch,now=options.now||Date.now;
+ const [events,channels,programmes]=await Promise.all([
+  proxyEvents({...options,origin}).catch(()=>[]),
+  huhuChannels(origin,fetcher,now),
+  huhuGuide(origin,fetcher,now),
+ ]);
+ const matches=matchHuhuChannels(matchIptvProxyEvents(events,fixture,origin),channels,origin);
+ if(!programmes.length)return matches;
+ const entries=channels.map(channel=>({...channel,epgId:channel.tvgId}));
+ let guideMatches;
+ if(fixture.away){
+  guideMatches=guideChannels(fixture,{entries,programmes});
+ }else{
+  const ids=new Set(programmes.filter(programme=>
+   Math.abs(programme.start-Number(fixture.start))<=30*60000&&
+   !/\b(?:highlights|replay|encore|classic)\b/i.test(programme.title)&&
+   matchesSingleEvent(programme.title,fixture)
+  ).map(programme=>programme.channel));
+  guideMatches=entries.filter(channel=>ids.has(channel.epgId));
+ }
+ const result=new Map(matches.map(channel=>[channel.id,channel]));
+ collectHuhuChannels(guideMatches,origin,result);
+ return [...result.values()];
 }
 
 export async function iptvProxyPlaylist(options={}){
@@ -80,6 +204,15 @@ export async function iptvProxyPlaylist(options={}){
   entries.set(id,streamTier({id,name,url,provider:'IPTV HLS Proxy'}));
  }
  return [...entries.values()];
+}
+
+export async function iptvHuhuTvChannels(options={}){
+ const origin=options.origin||iptvProxyOrigin();
+ if(!origin)return [];
+ const channels=await huhuChannels(origin,options.fetcher||fetch,options.now||Date.now);
+ const result=new Map();
+ collectHuhuChannels(channels,origin,result);
+ return [...result.values()].filter(channel=>!channel.locked);
 }
 export async function iptvProxyFixtures(sport,options={}){
  const events=await proxyEvents(options),now=Date.now();

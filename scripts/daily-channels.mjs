@@ -9,7 +9,7 @@ import {managed,cncProxyConfigured,dataRoot,publicOrigin,localFrontendOrigin,ses
 import {pathToFileURL} from 'node:url';
 import {join,sep} from 'node:path';
 import {createHash} from 'node:crypto';
-import {iptvProxyChannels,iptvProxyOrigin,iptvProxyUrl,iptvProxyPlaylist} from './iptv-hls-source.mjs';
+import {iptvHuhuTvChannels,iptvProxyChannels,iptvProxyOrigin,iptvProxyUrl,iptvProxyPlaylist,selectHuhuPlayback} from './iptv-hls-source.mjs';
 import {streamTier,excludedCodec,isFourK} from '../shared/stream-tier.js';
 import {addonFixture} from '../src/addon-fixture.js';
 import {catalogApi} from './catalog-api.mjs';
@@ -246,7 +246,7 @@ const flixChannelUrl=value=>{try{const u=new URL(value);return u.origin==='https
 export async function adminEventChannels(fixture){
  if(proxyOnly){
   const channels=await iptvProxyChannels(fixture);
-  return {broadcasters:channels.map(({name,url,...channel})=>({name,channels:[{...channel,name}]}))};
+  return {broadcasters:channels.map(({name,url,variantUrls,...channel})=>({name,channels:[{...channel,name}]}))};
  }
 
  const cnc=Boolean(await configuredCncManifest());
@@ -340,7 +340,7 @@ export async function listDailyChannels(fixture,{includeUnreleased=false,screenF
   void save().catch(()=>{});
   const configured=await configuredChannels(fixture,channels);
   const lineup=proxyLineup(configured)||configured;
-  return {key,channels:lineup.map(({url,...channel})=>channel),match:null,complete:true,
+  return {key,channels:lineup.map(({url,variantUrls,...channel})=>channel),match:null,complete:true,
    waitingForEvent:!configured.length&&Number(fixture.start)>Date.now()};
  }
  const key=fixtureKey(fixture);
@@ -395,7 +395,7 @@ export async function listDailyChannels(fixture,{includeUnreleased=false,screenF
    preparedLineup=oldLineup.filter(channel=>available.has(channel.id));
   }
  }
- return {...result,channels:lineup.map(({url,...channel})=>channel),
+ return {...result,channels:lineup.map(({url,variantUrls,...channel})=>channel),
   ...(preparedLineup?{preparedLineup:preparedLineup.map(({url,...channel})=>channel)}:{}),
   ...(lineup.length?{complete:true,waitingForEvent:false}:{})};
 }
@@ -504,6 +504,7 @@ const resolveSelectedPengu=createPenguResolver();
 const resolveSelectedStremverse=createStremverseResolver();
 const sourceExpiry=url=>penguExpiry(url)||flixTokenExpiry(url);
 async function resolveSource(stableUrl,reference){
+ if(reference.provider==='IPTV HLS Proxy'&&reference.variantUrls?.length)return selectHuhuPlayback(reference.variantUrls,iptvProxyOrigin());
  if(reference.provider==='IPTV HLS Proxy'&&iptvProxyUrl(stableUrl))return stableUrl;
  if(rebelMediaUrl(stableUrl))return stableUrl;
  if(cncOnly){if(directCnc(stableUrl))return stableUrl;throw Error('A direct CNCverse stream is required');}
@@ -571,13 +572,13 @@ async function cncTvEntries(){
  return entries.filter(entry=>directCnc(entry.url)&&!excludedCodec(entry)&&!streamTier(entry).locked);
 }
 export async function listCncTvChannels(){
-if(proxyOnly)return (await iptvProxyPlaylist()).filter(channel=>!streamTier(channel).locked).map(({id,name,provider})=>({id,name,provider}));
+if(proxyOnly)return (await iptvHuhuTvChannels()).map(({id,name,group,poster})=>({id,name,group,poster,provider:'HUHU Live TV',genres:group?[group]:['Live TV']}));
 
  return (await cncTvEntries()).map(({id,name})=>({id,name,provider:'CNCverse'}));
 }
 export async function playCncTvChannel(channelId){
  if(proxyOnly){
-  const channel=(await iptvProxyPlaylist()).find(entry=>entry.id===channelId&&!streamTier(entry).locked);
+  const channel=(await iptvHuhuTvChannels()).find(entry=>entry.id===channelId);
   if(!channel)throw Object.assign(Error('Channel unavailable'),{status:404});
   return resolvePlayback(channel);
  }
@@ -613,7 +614,7 @@ export async function playDailyChannel(matchKey,channelId,access=null,{screenFee
  if(streamTier(reference).locked && (!access?.premium || access.expiresAt<=Date.now())){const error=Error('Premium required');error.status=403;throw error;}
  let session=await resolvePlayback(reference);
  if(streamTier(reference).locked&&reference.provider==='IPTV HLS Proxy'){
-  const ticket=await issueRelaySession(reference.url,access.expiresAt,{local:true});
+  const ticket=await issueRelaySession(relaySources.get(reference.id)||reference.url,access.expiresAt,{local:true});
   session={url:publicOrigin+ticket.path,expiresAt:ticket.expiresAt};
  }else if(streamTier(reference).locked && !rebelMediaUrl(reference.url) && (cncDirectRelay||process.env.PLAYBACK_PROVIDER==='stremverse'||managed&&!sharedVideo())){
   const source=relaySources.get(reference.id);if(!source)throw Error('Select channel again');
