@@ -10,6 +10,7 @@ import {pathToFileURL} from 'node:url';
 import {join,sep} from 'node:path';
 import {createHash} from 'node:crypto';
 import {iptvHuhuTvChannels,iptvProxyChannels,iptvProxyOrigin,iptvProxyUrl,iptvProxyPlaylist,selectHuhuPlayback} from './iptv-hls-source.mjs';
+import {localPpvChannels,playLocalPpv} from './local-ppv-source.mjs';
 import {streamTier,excludedCodec,isFourK} from '../shared/stream-tier.js';
 import {addonFixture} from '../src/addon-fixture.js';
 import {catalogApi} from './catalog-api.mjs';
@@ -336,6 +337,15 @@ export async function listDailyChannels(fixture,{includeUnreleased=false,screenF
  }
  if(proxyOnly){
   const key=fixtureKey(fixture);
+  if(process.env.SCOREZONE_PPV_ORIGIN){
+   const rules=settings.streams?.[fixtureIdentity(fixture)]||{};
+   const channels=(await localPpvChannels(fixture)).filter(channel=>rules[channel.id]?.enabled!==false);
+   database.matches[key]={fixture,channels,match:null,playbackProvider:'ppv-proxy',preparedDay:day()};
+   void save().catch(()=>{});
+   const opensAt=playbackAvailableAt(fixture);
+   return {key,channels:!includeUnreleased&&opensAt?[]:channels.map(({variantUrls,...channel})=>channel),
+    match:null,complete:true,waitingForEvent:Boolean(opensAt),...(opensAt?{playbackAvailableAt:opensAt}:{})};
+  }
   const channels=await iptvProxyChannels(fixture);
   database.matches[key]={fixture,channels,match:null,playbackProvider:'iptv-proxy',preparedDay:day()};
   void save().catch(()=>{});
@@ -597,6 +607,15 @@ export async function playDailyChannel(matchKey,channelId,access=null,{screenFee
  await load();const record=database.matches[matchKey];
  if(proxyOnly&&record?.playbackProvider!=='iptv-proxy')throw Object.assign(Error('Channel unavailable'),{status:404});
  if(record&&(record.streamEnded||matchHasEnded(record.fixture)))throw Object.assign(Error('This event has ended.'),{status:410});
+ if(proxyOnly&&process.env.SCOREZONE_PPV_ORIGIN&&record?.playbackProvider==='ppv-proxy'){
+  const settings=await adminSettings();
+  const channel=record.channels.find(entry=>entry.id===channelId);
+  const rule=settings.streams?.[fixtureIdentity(record.fixture)]?.[channelId];
+  if(!channel||rule?.enabled===false||fixtureDisabled(record.fixture,settings))throw Object.assign(Error('Channel unavailable'),{status:404});
+  const opensAt=playbackAvailableAt(record.fixture);
+  if(opensAt)throw Object.assign(Error('Streams open 10 minutes before kickoff.'),{status:425,playbackAvailableAt:opensAt});
+  return playLocalPpv(channel);
+ }
  const opensAt=record&&playbackAvailableAt(record.fixture);
  if(opensAt&&!proxyOnly)throw Object.assign(Error('Streams open 10 minutes before kickoff.'),{status:425,playbackAvailableAt:opensAt});
  const cached=recordMatchesSource(record)?record?.channels||[]:[];
