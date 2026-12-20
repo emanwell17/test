@@ -35,6 +35,12 @@ const sportGroups={
  billiards:/billiards|snooker|pool/i,afl:/australian football|aussie rules|^afl$/i,other:/^other$/i
 };
 const eventTitle=name=>name.split(' — ',1)[0].trim();
+function eventTeams(title){
+ const match=title.match(/^(.+?)\s+(v(?:s)?\.?|versus|at|@)\s+(.+)$/i);
+ if(!match)return [title,''];
+ const [,first,separator,second]=match;
+ return /^(?:at|@)$/i.test(separator)?[second.trim(),first.trim()]:[first.trim(),second.trim()];
+}
 const eventDate=url=>new URL(url).pathname.match(/\/(\d{4}-\d{2}-\d{2})\//)?.[1]||'';
 const eventKey=(sport,entry)=>'ppv:'+createHash('sha256')
  .update(JSON.stringify([sport,entry.group.toLowerCase(),eventTitle(entry.name).toLowerCase()]))
@@ -135,7 +141,7 @@ export async function ppvFixtures(sport){
  for(const entry of published===null?await catalog():publishedEntries(published)){
   if(!group.test(entry.group))continue;
   const title=eventTitle(entry.name);
-  const [home,away='']=title.split(/\s+(?:vs?\.?|versus|at|@)\s+/i);
+  const [home,away]=eventTeams(title);
   const singleEvent=/^(?:fight|motor-sports|golf|darts|billiards)$/.test(sport);
   if(!home||(!entry.start&&!away&&!eventDate(entry.url)&&!singleEvent))continue;
   if(/\b(?:highlights|replay|24\s*\/\s*7|network)\b/i.test(title))continue;
@@ -166,8 +172,9 @@ export async function localPpvChannels(fixture){
   const date=new URL(entry.url).pathname.match(/\/(\d{4}-\d{2}-\d{2})\//)?.[1];
   if(!fromCatalog&&entry.start&&Math.abs(entry.start-start)>60*60000)continue;
   if(!fromCatalog&&!entry.start&&date&&!days.has(date))continue;
+  const [home,away]=eventTeams(title);
   const match=fromCatalog?eventKey(fixture.sport,entry)===fixture.eventId:fixture.away
-   ? matchesIptvEvent(title.replace(/\s+at\s+/i,' vs '),fixture)
+   ? Boolean(away&&matchesIptvEvent(`${home} vs ${away}`,fixture))
    : beforeKickoff? title.toLowerCase()===fixture.home.trim().toLowerCase() : matchesSingleEvent(title,fixture);
   if(!match)continue;
   const [,quality='Auto',broadcaster]=/^\s*(HD|SD|FHD|UHD|4K|\d+p)(?:\s*\|\s*(.+))?\s*$/i.exec(label)||[];
