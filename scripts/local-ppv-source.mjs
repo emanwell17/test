@@ -48,21 +48,40 @@ const eventKey=(sport,entry)=>'ppv:'+createHash('sha256')
 const observedStarts=new Map();
 let cached,pending,retryAt=0;
 let upcoming,pendingUpcoming;
-let schedule,schedulePending;
+const DAY_MS=86400000;
+const FAILURE_RETRY_MS=30*60000;
+let schedule,schedulePending,scheduleRetryAt=0,scheduleUnsupportedUntil=0;
 async function publishedSchedule(){
  const origin=ppvOrigin();
  if(!origin)return null;
- if(schedule?.expires>Date.now())return schedule.events;
+ const now=Date.now();
+ if(schedule?.expires>now)return schedule.events;
+ const stale=schedule?.staleUntil>now?schedule.events:[];
+ if(scheduleUnsupportedUntil>now)return null;
+ if(scheduleRetryAt>now)return stale;
  if(!schedulePending)schedulePending=(async()=>{
   const response=await fetch(origin+'/api/events.json',{signal:AbortSignal.timeout(7500),redirect:'error'});
-  if(!response.ok){await response.body?.cancel();throw Error('PPV schedule unavailable');}
+  if(!response.ok){
+   await response.body?.cancel();
+   if(response.status===404&&!schedule){
+    scheduleUnsupportedUntil=Date.now()+FAILURE_RETRY_MS;
+    return null;
+   }
+   const retryAfter=response.headers.get('retry-after');
+   if(response.status===429&&retryAfter){
+    const retry=/^\d+$/.test(retryAfter)?Date.now()+Number(retryAfter)*1000:Date.parse(retryAfter);
+    if(Number.isFinite(retry))scheduleRetryAt=Math.max(scheduleRetryAt,retry);
+   }
+   throw Error('PPV schedule unavailable');
+  }
   const {events}=await response.json();
   if(!Array.isArray(events))throw Error('Invalid PPV schedule');
-  schedule={events,expires:Date.now()+60000};
+  const fetchedAt=Date.now();
+  schedule={events,expires:(Math.floor(fetchedAt/DAY_MS)+1)*DAY_MS,staleUntil:fetchedAt+2*DAY_MS};
   return events;
  })().catch(()=>{
-  schedule={events:null,expires:Date.now()+30000};
-  return null;
+  scheduleRetryAt=Math.max(scheduleRetryAt,Date.now()+FAILURE_RETRY_MS);
+  return stale;
  }).finally(()=>{schedulePending=null;});
  return schedulePending;
 }
@@ -77,7 +96,7 @@ function publishedEntries(events){
   const url=ppvUrl(source?.url);
   if(!url)return [];
   const label=typeof source.label==='string'&&source.label.trim() ? ' — '+source.label.trim() : '';
-  return [{name:event.name+label,group:event.group,url,start:event.start,live:event.live===true}];
+  return [{name:event.name+label,group:event.group,url,start:event.start,live:event.start<=now}];
  }));
 }
 function parsePlaylist(text){
