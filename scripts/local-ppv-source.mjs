@@ -50,6 +50,7 @@ let cached,pending,retryAt=0;
 let upcoming,pendingUpcoming;
 const DAY_MS=86400000;
 const FAILURE_RETRY_MS=30*60000;
+const COLD_RETRY_MS=60000;
 let schedule,schedulePending,scheduleRetryAt=0,scheduleUnsupportedUntil=0;
 async function publishedSchedule(){
  const origin=ppvOrigin();
@@ -76,11 +77,15 @@ async function publishedSchedule(){
   }
   const {events}=await response.json();
   if(!Array.isArray(events))throw Error('Invalid PPV schedule');
+  if(!events.length){
+   scheduleRetryAt=Date.now()+COLD_RETRY_MS;
+   return stale;
+  }
   const fetchedAt=Date.now();
   schedule={events,expires:(Math.floor(fetchedAt/DAY_MS)+1)*DAY_MS,staleUntil:fetchedAt+2*DAY_MS};
   return events;
  })().catch(()=>{
-  scheduleRetryAt=Math.max(scheduleRetryAt,Date.now()+FAILURE_RETRY_MS);
+  scheduleRetryAt=Math.max(scheduleRetryAt,Date.now()+(stale.length?FAILURE_RETRY_MS:COLD_RETRY_MS));
   return stale;
  }).finally(()=>{schedulePending=null;});
  return schedulePending;
