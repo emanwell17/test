@@ -9,7 +9,6 @@ import {managed,cncProxyConfigured,dataRoot,publicOrigin,localFrontendOrigin,ses
 import {pathToFileURL} from 'node:url';
 import {join,sep} from 'node:path';
 import {createHash} from 'node:crypto';
-import {localPpvChannels,playLocalPpv} from './local-ppv-source.mjs';
 import {iptvHuhuTvChannels,iptvProxyChannels,iptvProxyOrigin,iptvProxyUrl,iptvProxyPlaylist,selectHuhuPlayback} from './iptv-hls-source.mjs';
 import {streamTier,excludedCodec,isFourK} from '../shared/stream-tier.js';
 import {addonFixture} from '../src/addon-fixture.js';
@@ -337,17 +336,13 @@ export async function listDailyChannels(fixture,{includeUnreleased=false,screenF
  }
  if(proxyOnly){
   const key=fixtureKey(fixture);
-  const ppvPending=localPpvChannels(fixture);
-  const channelPending=/^ppv:[a-f0-9]{24}$/.test(fixture.eventId||'') ? Promise.resolve([]) : iptvProxyChannels(fixture);
-  const [ppv,huhu]=await Promise.all([ppvPending,channelPending.then(channels=>({channels}),error=>({error}))]);
-  if(huhu.error&&!ppv.length)throw huhu.error;
-  const channels=huhu.channels||[];
+  const channels=await iptvProxyChannels(fixture);
   database.matches[key]={fixture,channels,match:null,playbackProvider:'iptv-proxy',preparedDay:day()};
   void save().catch(()=>{});
   const configured=await configuredChannels(fixture,channels);
   const lineup=proxyLineup(configured)||configured;
-  return {key,channels:[...ppv,...lineup].map(({url,variantUrls,...channel})=>channel),match:null,complete:true,
-   waitingForEvent:!configured.length&&!ppv.length&&Number(fixture.start)>Date.now()};
+  return {key,channels:lineup.map(({url,variantUrls,...channel})=>channel),match:null,complete:true,
+   waitingForEvent:!configured.length&&Number(fixture.start)>Date.now()};
  }
  const key=fixtureKey(fixture);
  const pinned=!includeUnreleased&&savedLineup(key,fixture,settings);
@@ -608,10 +603,6 @@ export async function playDailyChannel(matchKey,channelId,access=null,{screenFee
  const channels=record&&(rebelSport(record.fixture.sport)?cached:prioritizeChannels(cached));
  const settings=await adminSettings();
  if(record&&fixtureDisabled(record.fixture,settings))throw Error('Unknown channel');
- if(proxyOnly&&record){
-  const ppv=(await localPpvChannels(record.fixture)).find(channel=>channel.id===channelId);
-  if(ppv)return playLocalPpv(ppv);
- }
  const pinned=proxyOnly?null:record&&savedLineup(matchKey,record.fixture,settings);
  let reference=pinned?.find(c=>c.id===channelId);
  if(!pinned){

@@ -93,10 +93,6 @@ const publicServer=http.createServer(async(req,res)=>{
    send(res,200,await playDailyChannel(matchKey,channelId,await localPremiumAccess(req.headers),{screenFeeds}),cors);return;
   }
   if(url.pathname==='/api/tv/channels'&&req.method==='GET'){
-   if(url.searchParams.get('catalog')==='ppv'){
-    const {ppvFixtures}=await import('./scripts/local-ppv-source.mjs');
-    send(res,200,{events:await ppvFixtures(url.searchParams.get('sport'))},cors);return;
-   }
    if(url.searchParams.get('catalog')==='playz'){
     const sports=['football','basketball','american-football','hockey','baseball','motor-sports','fight','tennis','rugby','golf','billiards','afl','darts','cricket','other'];
     send(res,200,{events:(await Promise.all(sports.map(sport=>iptvProxyFixtures(sport)))).flat()},cors);return;

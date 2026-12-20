@@ -47,6 +47,8 @@ test('proxy-only mode uses event names to select HUHU playback and never falls b
   assert.deepEqual(unmatched.channels,[]);
   const guideOnly=await listDailyChannels({...fixture,home:'Manchester City',away:'Hull City'});
   assert.deepEqual(guideOnly.channels.map(channel=>channel.name),['UK Sports HD']);
+  const formerPpvFixture=await listDailyChannels({...fixture,eventId:'ppv:0123456789abcdef01234567'});
+  assert.deepEqual(formerPpvFixture.channels.map(channel=>channel.name),result.channels.map(channel=>channel.name));
  }finally{
   await new Promise(resolve=>upstream.close(resolve));
   await new Promise(resolve=>setTimeout(resolve,150));
