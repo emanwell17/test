@@ -97,6 +97,10 @@ const publicServer=http.createServer(async(req,res)=>{
     const sports=['football','basketball','american-football','hockey','baseball','motor-sports','fight','tennis','rugby','golf','billiards','afl','darts','cricket','other'];
     send(res,200,{events:(await Promise.all(sports.map(sport=>iptvProxyFixtures(sport)))).flat()},cors);return;
    }
+   if(url.searchParams.get('catalog')==='ppv'){
+    const {ppvFixtures}=await import('./scripts/local-ppv-source.mjs');
+    send(res,200,{events:await ppvFixtures(url.searchParams.get('sport'))},cors);return;
+   }
    if(url.searchParams.get('catalog')==='iptv-hls'){
     const sport=url.searchParams.get('sport');
     const allowed=new Set(['football','basketball','american-football','hockey','baseball','motor-sports','fight','tennis','rugby','golf','billiards','afl','darts','cricket','other']);
