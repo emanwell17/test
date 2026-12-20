@@ -337,8 +337,11 @@ export async function listDailyChannels(fixture,{includeUnreleased=false,screenF
  }
  if(proxyOnly){
   const key=fixtureKey(fixture);
-  const ppv=await localPpvChannels(fixture);
-  const channels=await iptvProxyChannels(fixture).catch(error=>{if(!ppv.length)throw error;return [];});
+  const ppvPending=localPpvChannels(fixture);
+  const channelPending=/^ppv:[a-f0-9]{24}$/.test(fixture.eventId||'') ? Promise.resolve([]) : iptvProxyChannels(fixture);
+  const [ppv,huhu]=await Promise.all([ppvPending,channelPending.then(channels=>({channels}),error=>({error}))]);
+  if(huhu.error&&!ppv.length)throw huhu.error;
+  const channels=huhu.channels||[];
   database.matches[key]={fixture,channels,match:null,playbackProvider:'iptv-proxy',preparedDay:day()};
   void save().catch(()=>{});
   const configured=await configuredChannels(fixture,channels);

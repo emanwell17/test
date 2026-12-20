@@ -25,11 +25,19 @@ const ppvUrl=value=>{
 };
 
 const sportGroups={
+ football:/^(?:soccer|football|association football)$/i,
  'american-football':/american football|nfl|college football/i,
  basketball:/basketball|nba/i,hockey:/hockey|nhl/i,baseball:/baseball|mlb/i,
  'motor-sports':/motor|formula|nascar/i,fight:/boxing|mma|wrestling|ufc|fight/i,
- tennis:/tennis/i,rugby:/rugby/i,golf:/golf/i,cricket:/cricket/i,darts:/darts/i
+ tennis:/tennis/i,rugby:/rugby/i,golf:/golf/i,cricket:/cricket/i,darts:/darts/i,
+ billiards:/billiards|snooker|pool/i,afl:/australian football|aussie rules|^afl$/i,other:/^other$/i
 };
+const eventTitle=name=>name.split(' — ',1)[0].trim();
+const eventDate=url=>new URL(url).pathname.match(/\/(\d{4}-\d{2}-\d{2})\//)?.[1]||'';
+const eventKey=(sport,entry)=>'ppv:'+createHash('sha256')
+ .update(JSON.stringify([sport,entry.group.toLowerCase(),eventTitle(entry.name).toLowerCase()]))
+ .digest('hex').slice(0,24);
+const observedStarts=new Map();
 let cached,pending,retryAt=0;
 let upcoming,pendingUpcoming;
 function parsePlaylist(text){
@@ -83,10 +91,31 @@ async function upcomingFightCatalog(){
  return pendingUpcoming;
 }
 
+export async function ppvFixtures(sport){
+ const group=Object.hasOwn(sportGroups,sport)?sportGroups[sport]:null;
+ if(!group)return [];
+ const events=new Map();
+ const now=Date.now();
+ for(const [key,start] of observedStarts)if(now-start>86400000)observedStarts.delete(key);
+ for(const entry of await catalog()){
+  if(!group.test(entry.group))continue;
+  const title=eventTitle(entry.name);
+  const [home,away='']=title.split(/\s+(?:vs?\.?|versus|at|@)\s+/i);
+  const singleEvent=/^(?:fight|motor-sports|golf|darts|billiards)$/.test(sport);
+  if(!home||(!away&&!eventDate(entry.url)&&!singleEvent))continue;
+  if(/\b(?:highlights|replay|24\s*\/\s*7|network)\b/i.test(title))continue;
+  const key=eventKey(sport,entry);
+  if(!observedStarts.has(key))observedStarts.set(key,now);
+  events.set(key,{key,sport,home,away,start:observedStarts.get(key),league:entry.group,live:true});
+ }
+ return [...events.values()];
+}
+
 export async function localPpvChannels(fixture){
  const start=Number(fixture.start),now=Date.now(),group=sportGroups[fixture.sport];
- const beforeKickoff=start>now;
- if(!group||!ppvOrigin()||!Number.isFinite(start)||now-start>12*3600000)return [];
+ const fromCatalog=/^ppv:[a-f0-9]{24}$/.test(fixture.eventId||'');
+ const beforeKickoff=!fromCatalog&&start>now;
+ if(!group||!ppvOrigin()||!Number.isFinite(start)||(!fromCatalog&&now-start>12*3600000))return [];
  if(beforeKickoff&&(fixture.sport!=='fight'||start-now>6*3600000))return [];
  const date=new Date(start);
  const days=new Set([date.toISOString().slice(0,10),new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).format(date)]);
@@ -97,8 +126,8 @@ export async function localPpvChannels(fixture){
   const [rawTitle,label='']=entry.name.split(' — ',2);
   const title=rawTitle.trim();
   const date=new URL(entry.url).pathname.match(/\/(\d{4}-\d{2}-\d{2})\//)?.[1];
-  if(date&&!days.has(date))continue;
-  const match=fixture.away
+  if(!fromCatalog&&date&&!days.has(date))continue;
+  const match=fromCatalog?eventKey(fixture.sport,entry)===fixture.eventId:fixture.away
    ? matchesIptvEvent(title.replace(/\s+at\s+/i,' vs '),fixture)
    : beforeKickoff? title.toLowerCase()===fixture.home.trim().toLowerCase() : matchesSingleEvent(title,fixture);
   if(!match)continue;
