@@ -49,6 +49,26 @@ test('proxy-only mode uses event names to select HUHU playback and never falls b
   assert.deepEqual(guideOnly.channels.map(channel=>channel.name),['UK Sports HD']);
   const formerPpvFixture=await listDailyChannels({...fixture,eventId:'ppv:0123456789abcdef01234567'});
   assert.deepEqual(formerPpvFixture.channels.map(channel=>channel.name),result.channels.map(channel=>channel.name));
+  const originalFetch=globalThis.fetch;
+  const ppvOrigin='https://ppv-hls-proxy.pxxl.pro';
+  const stream=ppvOrigin+'/live/arsenal-chelsea.m3u8';
+  process.env.SCOREZONE_PPV_ORIGIN=ppvOrigin;
+  globalThis.fetch=async url=>{
+   if(String(url)===ppvOrigin+'/api/events.json')return new Response('',{status:404});
+   if(String(url)===ppvOrigin+'/playlist.m3u8')return new Response(
+    '#EXTM3U\n#EXTINF:-1 tvg-name="Arsenal vs Chelsea" group-title="Football",Arsenal vs Chelsea\n'+stream+'\n');
+   assert.equal(String(url),stream);
+   return new Response('#EXTM3U\n#EXTINF:5,\nsegment.ts');
+  };
+  try{
+   const {playDailyChannel}=await import('./daily-channels.mjs');
+   const lineup=await listDailyChannels({...fixture,start:Date.now()-1000});
+   assert.equal(lineup.channels[0].provider,'Local PPV');
+   assert.equal((await playDailyChannel(lineup.key,lineup.channels[0].id)).url,stream);
+  }finally{
+   delete process.env.SCOREZONE_PPV_ORIGIN;
+   globalThis.fetch=originalFetch;
+  }
  }finally{
   await new Promise(resolve=>upstream.close(resolve));
   await new Promise(resolve=>setTimeout(resolve,150));

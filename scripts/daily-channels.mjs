@@ -605,7 +605,6 @@ export function invalidateDailyPlayback(channelId,sourceUrl){
 }
 export async function playDailyChannel(matchKey,channelId,access=null,{screenFeeds}={}){
  await load();const record=database.matches[matchKey];
- if(proxyOnly&&record?.playbackProvider!=='iptv-proxy')throw Object.assign(Error('Channel unavailable'),{status:404});
  if(record&&(record.streamEnded||matchHasEnded(record.fixture)))throw Object.assign(Error('This event has ended.'),{status:410});
  if(proxyOnly&&process.env.SCOREZONE_PPV_ORIGIN&&record?.playbackProvider==='ppv-proxy'){
   const settings=await adminSettings();
@@ -616,6 +615,7 @@ export async function playDailyChannel(matchKey,channelId,access=null,{screenFee
   if(opensAt)throw Object.assign(Error('Streams open 10 minutes before kickoff.'),{status:425,playbackAvailableAt:opensAt});
   return playLocalPpv(channel);
  }
+ if(proxyOnly&&record?.playbackProvider!=='iptv-proxy')throw Object.assign(Error('Channel unavailable'),{status:404});
  const opensAt=record&&playbackAvailableAt(record.fixture);
  if(opensAt&&!proxyOnly)throw Object.assign(Error('Streams open 10 minutes before kickoff.'),{status:425,playbackAvailableAt:opensAt});
  const cached=recordMatchesSource(record)?record?.channels||[]:[];
