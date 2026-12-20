@@ -19,6 +19,8 @@ const ppvUrl=value=>{
   const origin=ppvOrigin();
   if(!origin)return null;
   const url=new URL(value,origin);
+  const configured=new URL(origin);
+  if(configured.protocol==='https:'&&url.protocol==='http:'&&url.host===configured.host)url.protocol='https:';
   return url.origin===origin&&!url.username&&!url.password&&!url.search&&!url.hash&&
    /^\/live\/(?:[\w-]+\/)*[\w-]+\.m3u8$/.test(url.pathname)?url.href:null;
  }catch{return null;}
