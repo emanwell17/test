@@ -9,7 +9,6 @@ import {spawnSync} from 'node:child_process';
 process.env.SCOREZONE_MANAGED_BACKEND='true';
 process.env.SCOREZONE_CNC_ONLY='false';
 process.env.PLAYBACK_PROVIDER='iptv-proxy';
-process.env.SCOREZONE_PPV_ORIGIN ||= 'https://ppv-hls-proxy.pxxl.pro';
 process.env.SCOREZONE_PUBLIC_ORIGIN=process.env.SCOREZONE_PUBLIC_ORIGIN||'https://testscore.pxxl.pro';
 const {prepareDataDirectory}=await import('./scripts/data-directory.mjs');
 const storage=await prepareDataDirectory({preferred:process.env.SCOREZONE_DATA_DIR});
@@ -97,10 +96,6 @@ const publicServer=http.createServer(async(req,res)=>{
    if(url.searchParams.get('catalog')==='playz'){
     const sports=['football','basketball','american-football','hockey','baseball','motor-sports','fight','tennis','rugby','golf','billiards','afl','darts','cricket','other'];
     send(res,200,{events:(await Promise.all(sports.map(sport=>iptvProxyFixtures(sport)))).flat()},cors);return;
-   }
-   if(url.searchParams.get('catalog')==='ppv'){
-    const {ppvFixtures}=await import('./scripts/local-ppv-source.mjs');
-    send(res,200,{events:await ppvFixtures(url.searchParams.get('sport'))},cors);return;
    }
    if(url.searchParams.get('catalog')==='iptv-hls'){
     const sport=url.searchParams.get('sport');
