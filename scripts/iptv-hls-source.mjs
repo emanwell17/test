@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import {channelIdentity,matchDaddyEvent,matchesIptvEvent,matchesSingleEvent} from '../src/daddy-matching.js';
+import {channelIdentity,matchDaddyEvent,matchesIptvEvent,matchesSingleEvent,parseDaddySchedule} from '../src/daddy-matching.js';
 import {streamTier,excludedCodec} from '../shared/stream-tier.js';
 import {guideChannels,parseRebelGuide} from './rebel-source.mjs';
 
@@ -55,6 +55,32 @@ export function matchIptvProxyEvents(events,fixture,origin){
 let cached,pending;
 const huhuCatalog=new Map();
 const huhuGuides=new Map();
+const daddySchedules=new WeakMap();
+
+async function daddySchedule(fetcher,now){
+ const current=daddySchedules.get(fetcher);
+ if(current?.pending||current?.until>now())return current.pending||current.events;
+ const pending=(async()=>{
+  let events=current?.events||[],until=now()+300000;
+  try{
+   const response=await fetcher('https://thedaddy.pk/',{signal:AbortSignal.timeout(8000)});
+   if(response.ok){
+    const parsed=parseDaddySchedule(await response.text());
+    if(parsed.length)events=parsed;
+   }else{
+    const retryAfter=response.headers.get('retry-after');
+    const retry=retryAfter&&(/^\d+$/.test(retryAfter)?now()+Number(retryAfter)*1000:Date.parse(retryAfter));
+    if(Number.isFinite(retry))until=Math.max(until,retry);
+    await response.body?.cancel();
+   }
+  }catch{}
+  daddySchedules.set(fetcher,{events,until});
+  return events;
+ })();
+ daddySchedules.set(fetcher,{...current,pending});
+ return pending;
+}
+
 async function huhuGuide(origin,fetcher,now){
  const current=huhuGuides.get(origin);
  if(current?.pending||current?.until>now())return current.pending||current.programmes;
@@ -170,12 +196,17 @@ export async function iptvProxyChannels(fixture,options={}){
  const origin=options.origin||iptvProxyOrigin();
  if(!origin)return [];
  const fetcher=options.fetcher||fetch,now=options.now||Date.now;
- const [events,channels,programmes]=await Promise.all([
+ const [events,channels,programmes,daddyEvents]=await Promise.all([
   proxyEvents({...options,origin}).catch(()=>[]),
   huhuChannels(origin,fetcher,now),
   huhuGuide(origin,fetcher,now),
+  daddySchedule(fetcher,now),
  ]);
- const matches=matchHuhuChannels(matchIptvProxyEvents(events,fixture,origin),channels,origin);
+ const daddyChannels=daddyEvents.filter(event=>event.sport===fixture.sport&&
+  Math.abs(event.timestamp-Number(fixture.start))<=30*60000&&
+  (fixture.away?matchesIptvEvent(event.name,fixture):matchesSingleEvent(event.name,fixture))
+ ).flatMap(event=>event.channels);
+ const matches=matchHuhuChannels([...daddyChannels,...matchIptvProxyEvents(events,fixture,origin)],channels,origin);
  if(!programmes.length)return matches;
  const entries=channels.map(channel=>({...channel,epgId:channel.tvgId}));
  let guideMatches;
