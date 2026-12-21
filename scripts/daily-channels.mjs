@@ -9,7 +9,7 @@ import {managed,cncProxyConfigured,dataRoot,publicOrigin,localFrontendOrigin,ses
 import {pathToFileURL} from 'node:url';
 import {join,sep} from 'node:path';
 import {createHash} from 'node:crypto';
-import {iptvHuhuTvChannels,iptvProxyChannels,iptvProxyOrigin,iptvProxyUrl,iptvProxyPlaylist,selectHuhuPlayback} from './iptv-hls-source.mjs';
+import {iptvHuhuTvChannels,iptvProxyChannels,iptvProxyFixtures,iptvProxyOrigin,iptvProxyUrl,iptvProxyPlaylist,selectHuhuPlayback} from './iptv-hls-source.mjs';
 import {streamTier,excludedCodec,isFourK} from '../shared/stream-tier.js';
 import {addonFixture} from '../src/addon-fixture.js';
 import {catalogApi} from './catalog-api.mjs';
@@ -27,6 +27,7 @@ const day=(time=Date.now())=>new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/L
 let loaded, database, preparing, timer, resources, resourcePending;
 const cacheVersion = 21;
 const proxyOnly=process.env.PLAYBACK_PROVIDER==='iptv-proxy';
+const dailyIptv=proxyOnly;
 const cncOnly=process.env.SCOREZONE_CNC_ONLY==='true';
 const cncDirectRelay=managed&&cncOnly&&Boolean(localFrontendOrigin||cncProxyConfigured);
 const directCnc=value=>typeof value==='string'&&/^https:\/\/sxcce\.dpdns\.org\/live\/\d+\.m3u8$/.test(value);
@@ -157,7 +158,37 @@ async function prepareAddonSport(sport, source){
   if(data.metas.length<20)break;
  }
 }
+const iptvLineupPending=new Map();
+const iptvLineupKey=fixture=>createHash('sha256').update(fixtureIdentity(fixture)).digest('hex').slice(0,24);
+function prepareIptvLineup(fixture){
+ const key=iptvLineupKey(fixture),today=day(),saved=database.matches[key];
+ if(saved?.playbackProvider==='iptv-proxy'&&saved.preparedDay===today)return Promise.resolve(saved);
+ const pending=iptvLineupPending.get(key);
+ if(pending)return pending;
+ const job=(async()=>{
+  const channels=await iptvProxyChannels(fixture);
+  const record={fixture,channels,match:null,playbackProvider:'iptv-proxy',preparedDay:today};
+  database.matches[key]=record;
+  void save().catch(()=>{});
+  return record;
+ })().finally(()=>iptvLineupPending.delete(key));
+ iptvLineupPending.set(key,job);
+ return job;
+}
+async function cachedIptvLineup(fixture){
+ const saved=database.matches[iptvLineupKey(fixture)];
+ if(saved?.playbackProvider==='iptv-proxy'&&saved.channels?.length){
+  if(saved.preparedDay!==day())void prepareIptvLineup(fixture).catch(()=>{});
+  return saved;
+ }
+ return prepareIptvLineup(fixture);
+}
 async function storeFixture(fixture,source){
+ if(dailyIptv){
+  if(!matchHasEnded(fixture))await prepareIptvLineup(fixture);
+  await yieldToRequests();
+  return;
+ }
  if(isTerminalMatchStatus(fixture.status))rememberFinishedMatch(fixture);
  if(cncManifest){await cncDailyChannels(fixture,{background:true});await yieldToRequests();return;}
  const key=fixtureKey(fixture);
@@ -171,8 +202,9 @@ export async function prepareDailyChannels(){
  if(preparing)return preparing;
  preparing=(async()=>{
   await load(); const today=day();
-  const source=await inputs();database.version=cacheVersion;
+  const source=dailyIptv?null:await inputs();database.version=cacheVersion;
   if(database.day===today&&database.completedSports.length===Object.keys(sports).length){
+   if(dailyIptv)return;
    // Re-match stored fixtures against schedule updates; channel URLs and the
    // daily IPTV index remain reusable without resolving any playback links.
    for(const record of Object.values(database.matches))await storeFixture(record.fixture,source);
@@ -189,18 +221,24 @@ export async function prepareDailyChannels(){
   const remaining=Object.entries(sports).filter(([sport])=>!database.completedSports.includes(sport));
   async function prepareSport([sport,slug]){
    try{
+    if(dailyIptv){
+     for(const event of await iptvProxyFixtures(sport)){
+      await storeFixture({...event,eventId:event.key},source);
+     }
+    }
     const feed=await get(`https://prod-cdn-public-api.livescore.com/v1/api/app/date/${slug}/${today.replaceAll('-','')}/0.0?locale=en&MD=1`);
     if(!Array.isArray(feed.Stages))throw Error('Invalid catalog');
     const previous=new Date(`${today}T12:00:00Z`);previous.setUTCDate(previous.getUTCDate()-1);
     const previousFeed=await get(`https://prod-cdn-public-api.livescore.com/v1/api/app/date/${slug}/${previous.toISOString().slice(0,10).replaceAll('-','')}/0.0?locale=en&MD=1`).catch(()=>({Stages:[]}));
     const settings=await adminSettings();
     for(const event of [...normalizeLiveScore(previousFeed,sport,settings),...normalizeLiveScore(feed,sport,settings)].filter(e=>includeCatalogEvent(e))){
-     const fixture={home:event.home_team_name,away:event.away_team_name,sport,start:event.timestamp,competition:event._league,country:event._country||'',status:event.status};
+     const fixture={home:event.home_team_name,away:event.away_team_name,sport,start:event.timestamp,competition:event._league,country:event._country||'',status:event.status,...(dailyIptv?{eventId:event.id}:{})};
      await storeFixture(fixture,source);
     }
     database.completedSports.push(sport);await save();
    }catch(error){
-    if([404,410].includes(error.status)){
+    if(dailyIptv&&[404,410].includes(error.status)){database.completedSports.push(sport);await save();}
+    else if([404,410].includes(error.status)){
      try{await prepareAddonSport(sport,source);database.completedSports.push(sport);await save();}catch{}
     }
     // Retry temporary failures on the next scheduler tick. Unsupported sports
@@ -245,7 +283,8 @@ export async function adminPlaylist(options){
 const flixChannelUrl=value=>{try{const u=new URL(value);return u.origin==='https://live.flixnest.app'&&!u.username&&!u.password&&/^\/u\/[A-Za-z0-9_.-]+\/live\/stream\/[^/]+\.m3u8$/.test(u.pathname);}catch{return false;}};
 export async function adminEventChannels(fixture){
  if(proxyOnly){
-  const channels=await iptvProxyChannels(fixture);
+  await load();
+  const {channels}=await cachedIptvLineup(fixture);
   return {broadcasters:channels.map(({name,url,variantUrls,...channel})=>({name,channels:[{...channel,name}]}))};
  }
 
@@ -330,15 +369,14 @@ export async function listDailyChannels(fixture,{includeUnreleased=false,screenF
  const settings=await adminSettings();
  if(fixtureDisabled(fixture,settings))return {channels:[],match:null,complete:true};
  await load();
- const saved=database.matches[fixtureKey(fixture)];
+ const keyForFixture=dailyIptv?iptvLineupKey(fixture):fixtureKey(fixture);
+ const saved=database.matches[keyForFixture];
  if(!includeUnreleased&&(matchHasEnded(fixture)||saved?.streamEnded||saved&&matchHasEnded(saved.fixture))){
-  return {key:fixtureKey(fixture),channels:[],match:saved?.match||null,complete:true,eventEnded:true};
+  return {key:keyForFixture,channels:[],match:saved?.match||null,complete:true,eventEnded:true};
  }
  if(proxyOnly){
-  const key=fixtureKey(fixture);
-  const channels=await iptvProxyChannels(fixture);
-  database.matches[key]={fixture,channels,match:null,playbackProvider:'iptv-proxy',preparedDay:day()};
-  void save().catch(()=>{});
+  const key=keyForFixture;
+  const {channels}=await cachedIptvLineup(fixture);
   const configured=await configuredChannels(fixture,channels);
   const lineup=proxyLineup(configured)||configured;
   return {key,channels:lineup.map(({url,variantUrls,...channel})=>channel),match:null,complete:true,
@@ -691,9 +729,10 @@ export async function refreshMatchEndings(){
  if(changed)await save();
 }
 export function startDailyPreparation({screenFeeds}={}){
- if(proxyOnly)return ()=>{};
+ if(proxyOnly&&!dailyIptv)return ()=>{};
  void prepareDailyChannels().catch(()=>{});
  timer=setInterval(()=>{void prepareDailyChannels().catch(()=>{});},5*60000);timer.unref();
+ if(dailyIptv)return ()=>clearInterval(timer);
  const warmed=new Map();
  let warming=false;
  const warm=async()=>{

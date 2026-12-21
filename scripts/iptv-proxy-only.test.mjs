@@ -42,6 +42,17 @@ test('proxy-only mode uses event names to select HUHU playback and never falls b
   const {iptvProxyChannels}=await import('./iptv-hls-source.mjs');
   assert.ok((await iptvProxyChannels(fixture)).every(channel=>new URL(channel.url).pathname.startsWith('/hu/')));
   assert.equal(result.channels[4].locked,true);
+  const {fixtureIdentity}=await import('../shared/admin-catalog.js');
+  const {updateAdminSettings}=await import('./admin-store.mjs');
+  const firstChannel=result.channels[0];
+  await updateAdminSettings(settings=>{
+   settings.streams[fixtureIdentity(fixture)]={[firstChannel.id]:{enabled:false}};
+  });
+  const edited=await listDailyChannels({...fixture,eventId:'livescore-event-id'});
+  assert.equal(edited.key,result.key);
+  assert.equal(edited.channels.some(channel=>channel.id===firstChannel.id),false);
+  await updateAdminSettings(settings=>{delete settings.streams[fixtureIdentity(fixture)];});
+  assert.deepEqual((await listDailyChannels(fixture)).channels,result.channels);
   const unmatched=await listDailyChannels({...fixture,away:'Liverpool'});
   assert.equal(unmatched.complete,true);
   assert.deepEqual(unmatched.channels,[]);
