@@ -81,6 +81,12 @@ async function daddySchedule(fetcher,now){
  return pending;
 }
 
+export async function hasDaddyEventsOn(day,{fetcher=fetch,now=Date.now}={}){
+ const start=Date.parse(day+'T00:00:00+01:00');
+ const events=await daddySchedule(fetcher,now);
+ return events.some(event=>event.timestamp>=start&&event.timestamp<start+86400000);
+}
+
 async function huhuGuide(origin,fetcher,now){
  const current=huhuGuides.get(origin);
  if(current?.pending||current?.until>now())return current.pending||current.programmes;

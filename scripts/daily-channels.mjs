@@ -9,7 +9,7 @@ import {managed,cncProxyConfigured,dataRoot,publicOrigin,localFrontendOrigin,ses
 import {pathToFileURL} from 'node:url';
 import {join,sep} from 'node:path';
 import {createHash} from 'node:crypto';
-import {iptvHuhuTvChannels,iptvProxyChannels,iptvProxyFixtures,iptvProxyOrigin,iptvProxyUrl,iptvProxyPlaylist,selectHuhuPlayback} from './iptv-hls-source.mjs';
+import {hasDaddyEventsOn,iptvHuhuTvChannels,iptvProxyChannels,iptvProxyFixtures,iptvProxyOrigin,iptvProxyUrl,iptvProxyPlaylist,selectHuhuPlayback} from './iptv-hls-source.mjs';
 import {streamTier,excludedCodec,isFourK} from '../shared/stream-tier.js';
 import {addonFixture} from '../src/addon-fixture.js';
 import {catalogApi} from './catalog-api.mjs';
@@ -159,15 +159,18 @@ async function prepareAddonSport(sport, source){
  }
 }
 const iptvLineupPending=new Map();
+const iptvScanInterval=5*60000;
 const iptvLineupKey=fixture=>createHash('sha256').update(fixtureIdentity(fixture)).digest('hex').slice(0,24);
 function prepareIptvLineup(fixture){
  const key=iptvLineupKey(fixture),today=day(),saved=database.matches[key];
- if(saved?.playbackProvider==='iptv-proxy'&&saved.preparedDay===today)return Promise.resolve(saved);
+ const scheduleReady=database.iptvScheduleDay===today;
+ if(saved?.playbackProvider==='iptv-proxy'&&saved.preparedDay===today&&
+  (scheduleReady?saved.daddyDayReady:saved.checkedAt>Date.now()-iptvScanInterval))return Promise.resolve(saved);
  const pending=iptvLineupPending.get(key);
  if(pending)return pending;
  const job=(async()=>{
   const channels=await iptvProxyChannels(fixture);
-  const record={fixture,channels,match:null,playbackProvider:'iptv-proxy',preparedDay:today};
+  const record={fixture,channels,match:null,playbackProvider:'iptv-proxy',preparedDay:today,daddyDayReady:scheduleReady,checkedAt:Date.now()};
   database.matches[key]=record;
   void save().catch(()=>{});
   return record;
@@ -178,7 +181,7 @@ function prepareIptvLineup(fixture){
 async function cachedIptvLineup(fixture){
  const saved=database.matches[iptvLineupKey(fixture)];
  if(saved?.playbackProvider==='iptv-proxy'&&saved.channels?.length){
-  if(saved.preparedDay!==day())void prepareIptvLineup(fixture).catch(()=>{});
+  if(saved.preparedDay!==day()||!saved.daddyDayReady)void prepareIptvLineup(fixture).catch(()=>{});
   return saved;
  }
  return prepareIptvLineup(fixture);
@@ -202,8 +205,9 @@ export async function prepareDailyChannels(){
  if(preparing)return preparing;
  preparing=(async()=>{
   await load(); const today=day();
+  if(dailyIptv&&database.iptvScheduleDay!==today&&!await hasDaddyEventsOn(today))return;
   const source=dailyIptv?null:await inputs();database.version=cacheVersion;
-  if(database.day===today&&database.completedSports.length===Object.keys(sports).length){
+  if(database.day===today&&(!dailyIptv||database.iptvScheduleDay===today)&&database.completedSports.length===Object.keys(sports).length){
    if(dailyIptv)return;
    // Re-match stored fixtures against schedule updates; channel URLs and the
    // daily IPTV index remain reusable without resolving any playback links.
@@ -214,6 +218,10 @@ export async function prepareDailyChannels(){
    const carry=Object.fromEntries(Object.entries(database.matches).filter(([,m])=>includeCatalogEvent({timestamp:Number(m.fixture.start),status:''})));
    const lineups=Object.fromEntries(Object.entries(database.lineups||{}).filter(([key])=>Object.hasOwn(carry,key)));
    database={version:cacheVersion,sourceProvider:database.sourceProvider,matchingPolicy:database.matchingPolicy,day:today,matches:carry,lineups,completedSports:[]};
+  }
+  if(dailyIptv&&database.iptvScheduleDay!==today){
+   database.iptvScheduleDay=today;
+   database.completedSports=[];
   }
   for(const record of Object.values(database.matches))await storeFixture(record.fixture,source);
   await save();
@@ -731,7 +739,7 @@ export async function refreshMatchEndings(){
 export function startDailyPreparation({screenFeeds}={}){
  if(proxyOnly&&!dailyIptv)return ()=>{};
  void prepareDailyChannels().catch(()=>{});
- timer=setInterval(()=>{void prepareDailyChannels().catch(()=>{});},5*60000);timer.unref();
+ timer=setInterval(()=>{void prepareDailyChannels().catch(()=>{});},iptvScanInterval);timer.unref();
  if(dailyIptv)return ()=>clearInterval(timer);
  const warmed=new Map();
  let warming=false;
