@@ -15,10 +15,11 @@ export async function liveScoreLeagues(sport,query='',fetcher=fetch){
    if(!response.ok)throw Error('LiveScore league directory unavailable');
    const data=await response.json();if(!Array.isArray(data.Stages))throw Error('Invalid LiveScore league directory');return data.Stages;
   }));
-  const leagues=[...new Map(pages.flat().filter(stage=>!isYouthEvent({name:[stage.CompN,stage.Snm,stage.Cnm].join(' ')})).map(stage=>{
+  // Keep LiveScore relevance order: the search API ranks the main competition first.
+ const leagues=[...new Map(pages.flat().filter(stage=>!isYouthEvent({name:[stage.CompN,stage.Snm,stage.Cnm].join(' ')})).map(stage=>{
    const name=stage.CompN||stage.Snm,country=stage.Cnm||'';
    return [JSON.stringify([country,name]),{name,country,stage}];
-  })).values()].filter(league=>league.name).sort((a,b)=>a.country.localeCompare(b.country)||a.name.localeCompare(b.name));
+  })).values()].filter(league=>league.name);
   cache.set(key,{leagues,expires:Date.now()+6*3600000});while(cache.size>64)cache.delete(cache.keys().next().value);
   return leagues;
  })().finally(()=>pending.delete(key));pending.set(key,job);return job;
