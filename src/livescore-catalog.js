@@ -11,7 +11,7 @@ export const LEAGUES = {
     ['Portugal', 'Primeira Liga|Liga Portugal'], ['Argentina', 'Primera Division|Liga Profesional'], ['Netherlands', 'Eredivisie'],
     ['Austria', 'Bundesliga|Cup|OFB Cup'], ['Scotland', 'FA Cup|Scottish Cup'], ['England', 'League One|League Two|League 2|EFL League Two'], ['France', 'Ligue 2'],
     ['Germany', '2 Bundesliga|Bundesliga 2'], ['', 'Copa Sudamericana|Copa Libertadores'], ['Australia', 'A League|A League Men'],
-    ['Poland', 'Ekstraklasa'], ['Germany', 'Bundesliga|DFB Pokal'], ['', 'Champions League|Europa League|Conference League'],
+    ['Poland', 'Ekstraklasa'], ['Germany', 'Bundesliga|DFB Pokal'], ['', 'Champions League|Europa League|Conference League'], ['Asia', 'AFC Champions League|AFC Champions League Elite|AFC Champions League Two'],
     ['Saudi Arabia', 'Pro League|Saudi Pro League|Saudi Professional League'], ['Turkiye|Turkey', 'Super Lig'], ['Belgium', 'Pro League|First Division A'],
     ['Switzerland', 'Super League'], ['USA|United States', 'MLS'], ['Spain', 'Copa del Rey'], ['England', 'EFL Cup|EFL Trophy'],
     ['Portugal', 'Taca da Liga|League Cup'], ['Denmark', 'DBU Pokalen|Cup'], ['Greece', 'Cup|Greek Cup'], ['Netherlands', 'KNVB Cup|Cup'],

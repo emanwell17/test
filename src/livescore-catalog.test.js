@@ -10,6 +10,8 @@ test('all youth age groups and youth competitions are excluded without hiding se
  for(const name of ['Manchester United','UFC 319','UEFA Champions League'])assert.equal(isYouthEvent({name}),false,name);
  assert.equal(selectedLeague('football',{Snm:'Champions League U19'}),false);
  assert.equal(selectedLeague('football',{Snm:'Champions League'}),true);
+ assert.equal(selectedLeague('football',{Cnm:'Asia',CompN:'AFC Champions League Elite',Snm:'AFC Champions League Elite: West'}),true);
+ assert.equal(selectedLeague('football',{Cnm:'Asia',CompN:'AFC Champions League Two',Snm:'AFC Champions League Two: Group A'}),true);
 });
 test('selected football leagues are country scoped and tolerate LiveScore aliases', () => {
   assert.equal(selectedLeague('football', { Cnm: 'England', Snm: 'Premier League' }), true);
