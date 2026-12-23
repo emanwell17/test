@@ -1,8 +1,8 @@
 const text = value => String(value || '').replace(/<[^>]*>/g, '').replace(/&amp;/g, '&').replace(/&#39;|&apos;/g, "'").replace(/&quot;/g, '"').replace(/&nbsp;/g, ' ').trim();
-const key = value => text(value).normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/ø/g, "o").replace(/[^a-z0-9+]+/g, ' ').trim().replace(/\s+/g, ' ');
+const key = value => text(value).normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/ø/g, "o").replace(/[^a-z0-9+]+/g, ' ').trim().replace(/\s+/g, ' ').replace(/\s+\+/g, '+');
 const aliases = { 'olympiakos':'olympiacos', 'olympiakos piraeus':'olympiacos', 'olympiacos piraeus':'olympiacos', 'ac milan':'milan', 'west ham': 'west ham united', 'preston':'preston north end', 'west brom': 'west bromwich albion', 'west bromwich': 'west bromwich albion', psg: 'paris saint germain', 'man utd': 'manchester united', 'man united': 'manchester united', 'man city': 'manchester city', 'inter milan': 'internazionale', 'inter': 'internazionale', 'casa pia ac': 'casa pia', 'sporting cp': 'sporting', 'vfl bochum': 'bochum', 'tsv hartberg': 'hartberg', 'grenoble foot 38': 'grenoble', 'boulogne sur mer': 'boulogne', 'clermont foot 63': 'clermont', 'cracovia krakow': 'cracovia', 'ca huracan': 'huracan', 'gimnasia lp': 'gimnasia la plata', 'fc rapid 1923': 'rapid bucuresti', 'rapid 1923': 'rapid bucuresti', 'miercurea ciuc': 'csikszereda', 'los angeles lakers': 'la lakers', 'los angeles clippers': 'la clippers' };
 const broadcastAliases = {'brighton hove albion':'brighton','brighton and hove albion':'brighton','as roma':'roma','vfb stuttgart':'stuttgart','bayern munchen':'bayern munich','bodoe glimt':'bodo glimt','lask linz':'lask','qpr':'queens park rangers'};
-const team = value => { const name = key(value).replace(/\bfc\b/g, '').trim(); return broadcastAliases[name] || aliases[name] || name; };
+const team = value => { const name = key(value).replace(/\bfc\b/g, '').replace(/\s+/g, ' ').trim(); return broadcastAliases[name] || aliases[name] || name; };
 export function matchesSingleEvent(name, fixture) {
   const clean=value=>key(value).replace(/\bformula one\b|\bf1\b/g,'formula 1').replace(/\bmexican\b/g,'mexico').replace(/\bmoto gp\b/g,'motogp').replace(/\bqualification\b/g,'qualifying');
   const wanted=clean(fixture.home).replace(/\bwargames\b/g,'war games'),actual=clean(name).replace(/\bwargames\b/g,'war games'),context=clean(fixture.competition||'');
@@ -26,45 +26,54 @@ export function matchesSingleEvent(name, fixture) {
   const tokens=wanted.split(' ').filter(t=>t.length>2&&!/^20\d{2}$/.test(t)&&!['live','the','round','day'].includes(t));
   return tokens.length>=2&&tokens.every(token=>actual.split(' ').includes(token));
 }
-export function matchesIptvEvent(name, fixture) {
-  if (/^(?:end|ended|replay)\s*\|/i.test(name)) return false;
-  if(!fixture.away){
-    const scheduled=String(name).match(/\b(\d{2})-(\d{2})-(\d{4})\s*\|\s*(\d{2}):(\d{2})\s*\(GMT\)/i);
-    if(scheduled&&Math.abs(Date.UTC(+scheduled[3],+scheduled[2]-1,+scheduled[1],+scheduled[4],+scheduled[5])-Number(fixture.start))>6*3600000)return false;
-    const date=String(name).match(/\b(\d{4})-(\d{2})-(\d{2})/);
-    if(date&&Math.abs(Date.UTC(+date[1],+date[2]-1,+date[3])-Number(fixture.start))>36*3600000)return false;
-    const eventTitle = fixture.sport === 'fight'
-      ? String(name).replace(/^(?:live|next)\s*\|\s*/i, '').split('|')[0].replace(/\s+@.*$/, '')
-      : name;
-    return matchesSingleEvent(eventTitle,fixture);
-  }
-  const label = String(name).split('|').find(part=>/\s+(?:vs?\.?|versus)\s+/i.test(part)||(fixture.sport==='hockey'&&/\s+at\s+/i.test(part))||/^\s*(?:(?:EFL\s+)?CHAMPIONSHIP|NHL)\s+.+\s+-\s+.+/i.test(part));
-  if(!label)return false;
-  const sides=label.replace(/^\s*(?:(?:EFL\s+)?CHAMPIONSHIP|NHL(?: Hockey)?)\s*:?\s*/i,'').split(/\s+(?:vs?\.?|versus|at)\s+/i.test(label)?/\s+(?:vs?\.?|versus|at)\s+/i:/\s+-\s+/).map(side=>side.split('@')[0].replace(/^.*?:\s*/, '').replace(/^\s*[A-Z]{2,4}\s*-\s*/, '').replace(/\s*(?:@|\(|Strong8K|[ᴸᶦᵛᵉ]).*$/i, '').trim());
-  if(sides.length!==2)return false;
-  const equal=(a,b)=>{
-    const x=team(a),y=team(b);
-    if(x===y)return true;
-    if(fixture.sport==='hockey'){
-      const clubs={'san jose':'san jose sharks',seattle:'seattle kraken'};
-      const clean=value=>value.replace(/\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\s+\d.*$/i,'').replace(/\s+possible overtime$/i,'');
-      return (clubs[clean(x)]||clean(x))===(clubs[clean(y)]||clean(y));
-    }
-    if(fixture.sport==='fight'){
-      const surname=y.split(' ').at(-1);
-      return Boolean(surname?.length>=4 && x.split(' ').includes(surname));
-    }
-    if(fixture.sport!=='basketball')return false;
-    const nba=['warriors','lakers','clippers','suns','nuggets','mavericks','rockets','heat','pacers','timberwolves','jazz','trail blazers','hornets','76ers','pelicans','hawks','celtics','bulls','nets','knicks','bucks','cavaliers','pistons','magic','raptors','thunder','kings','grizzlies','spurs','wizards'];
-    return nba.some(short=>(x===short&&y.endsWith(` ${short}`))||(y===short&&x.endsWith(` ${short}`)));
-  };
-  if(!((equal(sides[0],fixture.home)&&equal(sides[1],fixture.away))||(equal(sides[1],fixture.home)&&equal(sides[0],fixture.away))))return false;
-  const date=String(name).match(/\b(\d{2})-(\d{2})-(\d{4})\s*\|\s*(\d{2}):(\d{2})\s*\(GMT\)/i);
-  if(date && Math.abs(Date.UTC(+date[3],+date[2]-1,+date[1],+date[4],+date[5])-Number(fixture.start))>6*3600000)return false;
-  const iso=String(name).match(/\b(\d{4})-(\d{2})-(\d{2})/);
-  if(iso&&Math.abs(Date.UTC(+iso[1],+iso[2]-1,+iso[3])-Number(fixture.start))>36*3600000)return false;
-  return true;
+function iptvSides(name, sport) {
+ if (/^(?:end|ended|replay)\s*\|/i.test(name)) return null;
+ const label = String(name).split('|').find(part=>/\s+(?:vs?\.?|versus)\s+/i.test(part)||(sport==='hockey'&&/\s+at\s+/i.test(part))||/^\s*(?:(?:EFL\s+)?CHAMPIONSHIP|NHL)\s+.+\s+-\s+.+/i.test(part));
+ if(!label)return null;
+ const sides=label.replace(/^\s*(?:(?:EFL\s+)?CHAMPIONSHIP|NHL(?: Hockey)?)\s*:?\s*/i,'').split(/\s+(?:vs?\.?|versus|at)\s+/i.test(label)?/\s+(?:vs?\.?|versus|at)\s+/i:/\s+-\s+/).map(side=>side.split('@')[0].replace(/^.*?:\s*/, '').replace(/^\s*[A-Z]{2,4}\s*-\s*/, '').replace(/\s*(?:@|\(|Strong8K|[ᴸᶦᵛᵉ]).*$/i, '').trim());
+ return sides.length===2?sides:null;
 }
+function sameSide(a, b, sport) {
+ const x=team(a),y=team(b);
+ if(x===y)return true;
+ if(sport==='hockey'){
+ const clubs={'san jose':'san jose sharks',seattle:'seattle kraken'};
+ const clean=value=>value.replace(/\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\s+\d.*$/i,'').replace(/\s+possible overtime$/i,'');
+ return (clubs[clean(x)]||clean(x))===(clubs[clean(y)]||clean(y));
+ }
+ if(sport==='fight'){
+ const surname=y.split(' ').at(-1);
+ return Boolean(surname?.length>=4 && x.split(' ').includes(surname));
+ }
+ if(sport!=='basketball')return false;
+ const nba=['warriors','lakers','clippers','suns','nuggets','mavericks','rockets','heat','pacers','timberwolves','jazz','trail blazers','hornets','76ers','pelicans','hawks','celtics','bulls','nets','knicks','bucks','cavaliers','pistons','magic','raptors','thunder','kings','grizzlies','spurs','wizards'];
+ return nba.some(short=>(x===short&&y.endsWith(` ${short}`))||(y===short&&x.endsWith(` ${short}`)));
+}
+// Number of fixture team names (out of 2) found in an IPTV/DaddyLive event title.
+export function iptvEventSideCount(name, fixture) {
+ if(/^(?:end|ended|replay)\s*\|/i.test(name)||!fixture.away)return 0;
+ const sides=iptvSides(name,fixture.sport);
+ if(!sides)return 0;
+ const date=String(name).match(/\b(\d{2})-(\d{2})-(\d{4})\s*\|\s*(\d{2}):(\d{2})\s*\(GMT\)/i);
+ if(date && Math.abs(Date.UTC(+date[3],+date[2]-1,+date[1],+date[4],+date[5])-Number(fixture.start))>6*3600000)return 0;
+ const iso=String(name).match(/\b(\d{4})-(\d{2})-(\d{2})/);
+ if(iso&&Math.abs(Date.UTC(+iso[1],+iso[2]-1,+iso[3])-Number(fixture.start))>36*3600000)return 0;
+ const home=sameSide(sides[0],fixture.home,fixture.sport)||sameSide(sides[1],fixture.home,fixture.sport);
+ const away=sameSide(sides[0],fixture.away,fixture.sport)||sameSide(sides[1],fixture.away,fixture.sport);
+ return (home?1:0)+(away?1:0);
+}
+export function matchesIptvEvent(name, fixture) {
+ if (/^(?:end|ended|replay)\s*\|/i.test(name)) return false;
+ if(!fixture.away){
+ const scheduled=String(name).match(/\b(\d{2})-(\d{2})-(\d{4})\s*\|\s*(\d{2}):(\d{2})\s*\(GMT\)/i);
+ if(scheduled&&Math.abs(Date.UTC(+scheduled[3],+scheduled[2]-1,+scheduled[1],+scheduled[4],+scheduled[5])-Number(fixture.start))>6*3600000)return false;
+ const date=String(name).match(/\b(\d{4})-(\d{2})-(\d{2})/);
+ if(date&&Math.abs(Date.UTC(+date[1],+date[2]-1,+date[3])-Number(fixture.start))>36*3600000)return false;
+ return matchesSingleEvent(name,fixture);
+ }
+ return iptvEventSideCount(name,fixture)>=2;
+}
+
 const categorySport = value => {
   const s = key(value);
   if (/soccer|futsal/.test(s)) return 'football';
@@ -148,7 +157,7 @@ export function matchDaddyEvent(events, fixture) {
   const sameOccurrence=found.filter(event=>Math.abs(event.timestamp-closest.timestamp)<=(away?30:90)*60000);
   return { ...closest, channels: [...new Map(sameOccurrence.flatMap(e => e.channels).filter(c => !/^event\b|not listed/i.test(c.name)).map(c => [key(c.name), c])).values()] };
 }
-const regions = { russia:'ru', ru:'ru', india:'in', in:'in', pakistan:'pk', pk:'pk', bangladesh:'bd', bd:'bd', nz:'nz', za:'za', ae:'ae', sa:'sa', si:'si', ba:'ba', hu:'hu', ireland:'ie', ie:'ie',  austria:'at', at:'at', sr:'rs', slovakia:'sk', sk:'sk', denmark:'dk', dk:'dk', romania:'ro', ro:'ro', netherlands:'nl', nl:'nl', brazil:'br', br:'br', australia:'au', au:'au', switzerland:'ch', ch:'ch', belgium:'be', be:'be', greece:'gr', gr:'gr', uk:'uk', gb:'uk', usa:'us', us:'us', france:'fr', fr:'fr', portugal:'pt', pt:'pt', poland:'pl', pl:'pl', croatia:'hr', hr:'hr', serbia:'rs', rs:'rs', argentina:'ar', ar:'ar', bulgaria:'bg', bg:'bg', turkey:'tr', tr:'tr', spain:'es', es:'es', italy:'it', it:'it', germany:'de', de:'de', canada:'ca', ca:'ca', israel:'il', il:'il', cz:'cz', mena:'mena' };
+const regions = { russia:'ru', ru:'ru', india:'in', in:'in', pakistan:'pk', pk:'pk', bangladesh:'bd', bd:'bd', nz:'nz', za:'za', ae:'ae', sa:'sa', si:'si', ba:'ba', hu:'hu', ireland:'ie', ie:'ie',  austria:'at', at:'at', sr:'rs', slovakia:'sk', sk:'sk', denmark:'dk', dk:'dk', romania:'ro', ro:'ro', netherlands:'nl', nl:'nl', brazil:'br', br:'br', australia:'au', au:'au', switzerland:'ch', ch:'ch', belgium:'be', be:'be', greece:'gr', gr:'gr', uk:'uk', gb:'uk', usa:'us', us:'us', france:'fr', fr:'fr', portugal:'pt', pt:'pt', poland:'pl', pl:'pl', croatia:'hr', hr:'hr', cro:'hr', serbia:'rs', rs:'rs', srb:'rs', slovenia:'si', slo:'si', svn:'si', bosnia:'ba', bih:'ba', macedonia:'mk', mkd:'mk', albania:'al', alb:'al', argentina:'ar', ar:'ar', bulgaria:'bg', bg:'bg', turkey:'tr', tr:'tr', spain:'es', es:'es', italy:'it', it:'it', germany:'de', de:'de', canada:'ca', ca:'ca', israel:'il', il:'il', cz:'cz', mena:'mena' };
 export function channelIdentity(value) {
   value=String(value).normalize('NFKC').replace(/\b(?:russia|ru)\b/gi,'Russia').replace(/\(\s*solo eventos\s*\)/gi,'').replace(/\b(?:full|hdr|low)\b/gi,'')
     .replace(/\b(?:NBC\s+)?USA NETWORK(?:\s*(?:\(|\[)?(?:EAST|WEST)(?:\)|\])?)?/gi,'USA NETWORK');

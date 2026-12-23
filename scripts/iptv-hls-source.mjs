@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import {channelIdentity,matchDaddyEvent,matchesIptvEvent,matchesSingleEvent,parseDaddySchedule} from '../src/daddy-matching.js';
+import {channelIdentity,iptvEventSideCount,matchDaddyEvent,matchesIptvEvent,matchesSingleEvent,parseDaddySchedule} from '../src/daddy-matching.js';
 import {streamTier,excludedCodec} from '../shared/stream-tier.js';
 import {guideChannels,parseRebelGuide} from './rebel-source.mjs';
 
@@ -198,6 +198,16 @@ async function proxyEvents({origin=iptvProxyOrigin(),fetcher=fetch,now=Date.now}
  }
  return cached.events;
 }
+// A DLHD event is used when both teams match, or when the kickoff is within 30 minutes and exactly one team name matches (unambiguous title).
+export function matchingDaddyEvents(daddyEvents,fixture){
+ const near=daddyEvents.filter(event=>event.sport===fixture.sport&&Math.abs(event.timestamp-Number(fixture.start))<=30*60000);
+ if(!fixture.away)return near.filter(event=>matchesSingleEvent(event.name,fixture));
+ const strong=near.filter(event=>iptvEventSideCount(event.name,fixture)>=2);
+ if(strong.length)return strong;
+ const weak=near.filter(event=>iptvEventSideCount(event.name,fixture)===1);
+ return new Set(weak.map(event=>event.name)).size===1?weak:[];
+}
+
 export async function iptvProxyChannels(fixture,options={}){
  const origin=options.origin||iptvProxyOrigin();
  if(!origin)return [];
@@ -208,10 +218,7 @@ export async function iptvProxyChannels(fixture,options={}){
   huhuGuide(origin,fetcher,now),
   daddySchedule(fetcher,now),
  ]);
- const daddyChannels=daddyEvents.filter(event=>event.sport===fixture.sport&&
-  Math.abs(event.timestamp-Number(fixture.start))<=30*60000&&
-  (fixture.away?matchesIptvEvent(event.name,fixture):matchesSingleEvent(event.name,fixture))
- ).flatMap(event=>event.channels);
+ const daddyChannels=matchingDaddyEvents(daddyEvents,fixture).flatMap(event=>event.channels);
  const matches=matchHuhuChannels([...daddyChannels,...matchIptvProxyEvents(events,fixture,origin)],channels,origin);
  if(!programmes.length)return matches;
  const entries=channels.map(channel=>({...channel,epgId:channel.tvgId}));
