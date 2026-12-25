@@ -38,7 +38,7 @@ const cncMatchingSource='daddylive-only-v5';
 const recordMatchesSource=record=>record?.playbackProvider!=='cnc'||(record.matchingSource||'daddylive')===cncMatchingSource;
 let dailyPlaylist, playlistPending,cncCatalog,cncManifest;
 let playlistDiskPending, playlistRetryAt=0;
-export function discoveryHealth(){return {matchingSource:cncMatchingSource,channelEntries:dailyPlaylist?.index?[...dailyPlaylist.index.values()].reduce((n,a)=>n+a.length,0):0,scheduleEvents:resources?.events?.length||0,scheduleAvailable:Boolean(resources?.scheduleAvailable),indexLoading:Boolean(playlistPending),dailyPreparing:Boolean(preparing),activeLookups:cncDiscoveries.size};}
+export function discoveryHealth(){return {playlist:{configured:cncManifest?'cnc':process.env.IPTV_PLAYLIST_URL?'set':'(unset)',items:dailyPlaylist?.index?.size||0,loading:Boolean(playlistPending||playlistDiskPending),retryInMs:Math.max(0,playlistRetryAt-Date.now())},matchingSource:cncMatchingSource,channelEntries:dailyPlaylist?.index?[...dailyPlaylist.index.values()].reduce((n,a)=>n+a.length,0):0,scheduleEvents:resources?.events?.length||0,scheduleAvailable:Boolean(resources?.scheduleAvailable),indexLoading:Boolean(playlistPending),dailyPreparing:Boolean(preparing),activeLookups:cncDiscoveries.size};}
 async function get(url,type='json') { const r=await fetch(url,{signal:AbortSignal.timeout(25000)});if(!r.ok){const error=Error(`Upstream HTTP ${r.status}`);error.status=r.status;throw error;}return type==='text'?r.text():r.json(); }
 async function load(){
  if(!loaded)loaded=(async()=>{
@@ -138,10 +138,11 @@ async function inputs(){
  if(resources?.day===day() && resources.scheduleExpires>Date.now())return resources;
  if(resourcePending)return resourcePending;
  resourcePending=(async()=>{
- const [html,index]=await Promise.all([get('https://thedaddy.pk/','text').catch(()=>null),loadPlaylist()]);
+ const html=await get('https://thedaddy.pk/','text').catch(()=>null);
+ const index=await loadPlaylist().catch(()=>null)||(resources?.day===day()?resources.index:dailyPlaylist?.day===day()?dailyPlaylist.index:null);
  const parsed=html===null?[]:parseDaddySchedule(html);
  const events=parsed.length?parsed:resources?.day===day()?resources.events:[];
- resources={day:day(),events,index,scheduleAvailable:parsed.length>0,scheduleExpires:Date.now()+300000};return resources;
+ resources={day:day(),events,index,scheduleAvailable:parsed.length>0,scheduleExpires:Date.now()+(parsed.length?300000:60000)};return resources;
  })().finally(()=>resourcePending=null);return resourcePending;
 }
 async function prepareAddonSport(sport, source){
@@ -207,7 +208,9 @@ export async function prepareDailyChannels(){
   await load(); const today=day();
   if(dailyIptv&&database.iptvScheduleDay!==today&&!await hasDaddyEventsOn(today))return;
   const source=dailyIptv?null:await inputs();database.version=cacheVersion;
-  if(database.day===today&&(!dailyIptv||database.iptvScheduleDay===today)&&database.completedSports.length===Object.keys(sports).length){
+  const indexReady=dailyIptv||Boolean(source?.index?.size);
+ if(database.day===today&&(!dailyIptv||database.iptvScheduleDay===today)&&database.completedSports.length===Object.keys(sports).length&&!indexReady)database.completedSports=[];
+ if(database.day===today&&(!dailyIptv||database.iptvScheduleDay===today)&&database.completedSports.length===Object.keys(sports).length){
    if(dailyIptv)return;
    // Re-match stored fixtures against schedule updates; channel URLs and the
    // daily IPTV index remain reusable without resolving any playback links.
@@ -243,7 +246,7 @@ export async function prepareDailyChannels(){
      const fixture={home:event.home_team_name,away:event.away_team_name,sport,start:event.timestamp,competition:event._league,country:event._country||'',status:event.status,...(dailyIptv?{eventId:event.id}:{})};
      await storeFixture(fixture,source);
     }
-    database.completedSports.push(sport);await save();
+    if(indexReady)database.completedSports.push(sport);await save();
    }catch(error){
     if(dailyIptv&&[404,410].includes(error.status)){database.completedSports.push(sport);await save();}
     else if([404,410].includes(error.status)){
@@ -739,7 +742,8 @@ export async function refreshMatchEndings(){
 export function startDailyPreparation({screenFeeds}={}){
  if(proxyOnly&&!dailyIptv)return ()=>{};
  void prepareDailyChannels().catch(()=>{});
- timer=setInterval(()=>{void prepareDailyChannels().catch(()=>{});},iptvScanInterval);timer.unref();
+ const dailyTimerMs=()=>dailyIptv||(dailyPlaylist?.day===day()&&dailyPlaylist?.index?.size)?iptvScanInterval:30000;
+ timer=setInterval(()=>{void prepareDailyChannels().catch(()=>{});},dailyTimerMs());timer.unref();
  if(dailyIptv)return ()=>clearInterval(timer);
  const warmed=new Map();
  let warming=false;
