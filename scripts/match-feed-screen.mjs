@@ -127,7 +127,7 @@ export function createMatchFeedScreen({fetchMedia,cncProxies=[],allocateCncProxy
    }).finally(()=>{pending.delete(url);active--;drain();});
   }
  }
- function screen(channels,{startChecks=false,daily=false}={}){
+ function screen(channels,{startChecks=false,daily=false,waitForChecks=false}={}){
   const screened=[];
   let checking=false,hasBaseline=true;
   for(const channel of channels){
@@ -142,7 +142,7 @@ export function createMatchFeedScreen({fetchMedia,cncProxies=[],allocateCncProxy
    checking ||= startChecks||pending.has(channel.url);
   }
   drain();
-  return {checking:checking&&(daily||!(hasBaseline&&screened.length)),channels:screened.sort((a,b)=>a.bitrateMbps-b.bitrateMbps)};
+  return {checking:checking&&(waitForChecks||daily||!(hasBaseline&&screened.length)),channels:screened.sort((a,b)=>a.bitrateMbps-b.bitrateMbps)};
  }
  screen.markUnavailable=url=>{if(url)recordSample(url,null);};
  return screen;

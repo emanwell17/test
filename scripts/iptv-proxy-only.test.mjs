@@ -67,6 +67,22 @@ test('proxy-only mode caches populated HUHU lineups and retries empty ones',asyn
   mock.method(Date,'now',()=>observedAt+5*60000+1000);
   assert.deepEqual((await listDailyChannels({...fixture,away:'Liverpool'})).channels.map(channel=>channel.name),['Extra Sports']);
   assert.deepEqual((await listDailyChannels(fixture)).channels,result.channels);
+  let checks=0, checking=true;
+  const screenFeeds=(channels,options)=>{
+   checks++;
+   assert.equal(options.waitForChecks,true);
+   return {checking,channels:channels.map((channel,index)=>({...channel,bitrateMbps:index+1}))};
+  };
+  const pending=await listDailyChannels(fixture,{screenFeeds});
+  assert.equal(pending.complete,false);
+  assert.deepEqual(pending.channels,[]);
+  checking=false;
+  const pinned=await listDailyChannels(fixture,{screenFeeds});
+  assert.equal(pinned.complete,true);
+  assert.equal(pinned.channels.length,3);
+  const changedScreen=()=>{throw Error('A same-day lineup must not run screening again');};
+  assert.deepEqual((await listDailyChannels(fixture,{screenFeeds:changedScreen})).channels,pinned.channels);
+  assert.equal(checks,2);
  }finally{
   await new Promise(resolve=>upstream.close(resolve));
   await new Promise(resolve=>setTimeout(resolve,150));

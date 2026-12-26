@@ -382,11 +382,26 @@ function proxyLineup(channels){
  const open=proxy.filter(c=>!c.locked).slice(0,2),locked=proxy.find(c=>c.locked);
  return [...open,...(locked?[locked]:[]),...channels.filter(c=>c.adminAdded&&!proxy.includes(c))];
 }
+function savedIptvLineup(key,fixture,settings){
+ return database.lineups?.[key]?.day===day()?savedLineup(key,fixture,settings):null;
+}
+function prepareVerifiedIptvLineup(key,record,channels,settings,screenFeeds){
+ const pinned=savedIptvLineup(key,record.fixture,settings);
+ if(pinned?.length)return {checking:false,lineup:pinned};
+ const {checking,lineup}=screenIptvLineup(channels,record.fixture,screenFeeds);
+ if(checking)return {checking:true,lineup:[]};
+ if(lineup.length){
+  database.lineups??={};
+  database.lineups[key]={day:day(),settings:lineupSettings(record.fixture,settings),channels:lineup};
+  void save().catch(()=>{});
+ }
+ return {checking:false,lineup};
+}
 function screenIptvLineup(channels,fixture,screenFeeds){
  const variants=channels.flatMap(channel=>[...new Set([channel.url,...(channel.variantUrls||[])])].slice(0,3)
   .filter(url=>iptvProxyUrl(url)&&new URL(url).pathname.startsWith('/hu/'))
   .map(url=>({...channel,url,variantUrls:[url]})));
- const screened=screenFeeds(variants,{startChecks:true});
+ const screened=screenFeeds(variants,{startChecks:true,waitForChecks:true});
  return {...screened,lineup:verifiedIptvLineup(screened.channels,fixture)};
 }
 export async function listDailyChannels(fixture,{includeUnreleased=false,screenFeeds}={}){
@@ -401,8 +416,10 @@ export async function listDailyChannels(fixture,{includeUnreleased=false,screenF
  if(proxyOnly){
   const key=keyForFixture;
   const record=await cachedIptvLineup(fixture);
+  const pinned=!includeUnreleased&&screenFeeds&&savedIptvLineup(key,record.fixture,settings);
+  if(pinned?.length)return {key,channels:pinned.map(({url,variantUrls,...channel})=>channel),match:null,complete:true,waitingForEvent:false};
   const configured=await configuredChannels(fixture,record.channels);
-  const screened=screenFeeds?screenIptvLineup(configured,record.fixture,screenFeeds):null;
+  const screened=!includeUnreleased&&screenFeeds?prepareVerifiedIptvLineup(key,record,configured,settings,screenFeeds):null;
   const lineup=includeUnreleased||!screened?configured:screened.lineup;
   const complete=includeUnreleased||!screened?.checking;
   return {key,channels:lineup.map(({url,variantUrls,...channel})=>channel),match:null,complete,
@@ -667,13 +684,13 @@ export async function playDailyChannel(matchKey,channelId,access=null,{screenFee
  const channels=record&&(rebelSport(record.fixture.sport)?cached:prioritizeChannels(cached));
  const settings=await adminSettings();
  if(record&&fixtureDisabled(record.fixture,settings))throw Error('Unknown channel');
- const pinned=proxyOnly?null:record&&savedLineup(matchKey,record.fixture,settings);
+ const pinned=record&&(proxyOnly?(screenFeeds?savedIptvLineup(matchKey,record.fixture,settings):null):savedLineup(matchKey,record.fixture,settings));
  let reference=pinned?.find(c=>c.id===channelId);
  if(!pinned){
   const configured=record?await configuredChannels(record.fixture,channels):[];
   const screened=proxyOnly?{checking:false,channels:configured}:screenFeeds?screenFeeds(configured):{checking:false,channels:configured};
   const manualFightChannel=record?.fixture.sport==='fight'&&settings.streams?.[fixtureIdentity(record.fixture)]?.[channelId]?.enabled===true;
-  reference=proxyOnly?(screenFeeds?screenIptvLineup(configured,record.fixture,screenFeeds).lineup:configured).find(c=>c.id===channelId):(manualFightChannel&&configured.find(channel=>channel.id===channelId))||!screened.checking&&withAdminChannels(matchChannelLineup(screened.channels,[],screenFeeds?record?.fixture:undefined,configured),screened.channels,record?.fixture||{},settings).find(c=>c.id===channelId);
+  reference=proxyOnly?(screenFeeds?prepareVerifiedIptvLineup(matchKey,record,configured,settings,screenFeeds).lineup:configured).find(c=>c.id===channelId):(manualFightChannel&&configured.find(channel=>channel.id===channelId))||!screened.checking&&withAdminChannels(matchChannelLineup(screened.channels,[],screenFeeds?record?.fixture:undefined,configured),screened.channels,record?.fixture||{},settings).find(c=>c.id===channelId);
  }
  if(!reference || excludedCodec(reference))throw Error('Unknown channel');
  if(streamTier(reference).locked && (!access?.premium || access.expiresAt<=Date.now())){const error=Error('Premium required');error.status=403;throw error;}
@@ -758,22 +775,39 @@ export async function refreshMatchEndings(){
  }
  if(changed)await save();
 }
+async function warmIptvLineups(screenFeeds,attempts){
+ await load();
+ const settings=await adminSettings(),now=Date.now();
+ const candidates=Object.entries(database.matches).filter(([key,record])=>{
+  const start=Number(record.fixture.start);
+  return record.playbackProvider==='iptv-proxy'&&record.channels?.length&&
+   start>=now-2*3600000&&start<=now+15*60000&&!record.streamEnded&&!matchHasEnded(record.fixture)&&
+   !fixtureDisabled(record.fixture,settings)&&!savedIptvLineup(key,record.fixture,settings)?.length&&
+   (attempts.get(key)||0)<=now;
+ }).sort(([,a],[,b])=>a.fixture.start-b.fixture.start);
+ for(const [key,record] of candidates.slice(0,2)){
+  const channels=await configuredChannels(record.fixture,record.channels);
+  const {checking}=prepareVerifiedIptvLineup(key,record,channels,settings,screenFeeds);
+  attempts.set(key,now+(checking?15000:60000));
+ }
+ for(const [key,expires] of attempts)if(expires<=now)attempts.delete(key);
+}
 export function startDailyPreparation({screenFeeds}={}){
  if(proxyOnly&&!dailyIptv)return ()=>{};
  void prepareDailyChannels().catch(()=>{});
  const dailyTimerMs=()=>!dailyIptv&&dailyPlaylist?.day===day()&&dailyPlaylist?.index?.size?iptvScanInterval:30000;
  timer=setInterval(()=>{void prepareDailyChannels().catch(()=>{});},dailyTimerMs());timer.unref();
- if(dailyIptv)return ()=>clearInterval(timer);
  const warmed=new Map();
  let warming=false;
  const warm=async()=>{
   if(!screenFeeds||warming)return;
   warming=true;
-  try{await warmScheduledMatchFeeds(screenFeeds,warmed);}catch{}finally{warming=false;}
+  try{if(dailyIptv)await warmIptvLineups(screenFeeds,warmed);else await warmScheduledMatchFeeds(screenFeeds,warmed);}catch{}finally{warming=false;}
  };
  const warmTimer=screenFeeds?setInterval(warm,15000):null;
  warmTimer?.unref();
  void warm();
+ if(dailyIptv)return ()=>{clearInterval(timer);clearInterval(warmTimer);};
  let refreshingEndings=false;
  const endings=async()=>{
   if(refreshingEndings)return;

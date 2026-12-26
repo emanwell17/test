@@ -50,7 +50,7 @@ const cncProxyPicker={ips:proxyIps,async create(url){
 const internal=http.createServer((req,res)=>{relay(req,res).catch(()=>{if(!res.headersSent)res.writeHead(502);res.end('Relay unavailable');});});
 await new Promise((resolve,reject)=>{internal.once('error',reject);internal.listen(relayPort,'127.0.0.1',resolve);});
 await startRestreamServer({onInputFailure:invalidateDailyPlayback});
-const stopPreparation=startDailyPreparation();
+const stopPreparation=startDailyPreparation({screenFeeds});
 const {adminApi}=await import('./scripts/admin-api.mjs');
 const {adminSettings,fixtureDisabled}=await import('./scripts/admin-store.mjs');
 const {adminPlaylist,adminEventChannels}=await import('./scripts/daily-channels.mjs');
