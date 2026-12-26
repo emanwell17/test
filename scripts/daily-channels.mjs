@@ -786,6 +786,7 @@ async function warmIptvLineups(screenFeeds,attempts){
    (attempts.get(key)||0)<=now;
  }).sort(([,a],[,b])=>a.fixture.start-b.fixture.start);
  for(const [key,record] of candidates.slice(0,2)){
+  if(screenFeeds.pendingCount?.()>=12)break;
   const channels=await configuredChannels(record.fixture,record.channels);
   const {checking}=prepareVerifiedIptvLineup(key,record,channels,settings,screenFeeds);
   attempts.set(key,now+(checking?15000:60000));

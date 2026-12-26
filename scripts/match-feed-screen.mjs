@@ -135,7 +135,8 @@ export function createMatchFeedScreen({fetchMedia,cncProxies=[],allocateCncProxy
    const time=now(),age=sample?time-sample.checkedAt:Infinity;
    hasBaseline&&=Boolean(retained(sample,time));
    if(sample?.mbps>0&&retained(sample,time))screened.push({...channel,bitrateMbps:Number(sample.mbps.toFixed(2))});
-   if(daily?sample&&qualityDay(sample.checkedAt)===qualityDay(time):age<(sample?.mbps>0?freshMs:failureMs))continue;
+   const sampledToday=sample&&qualityDay(sample.checkedAt)===qualityDay(time);
+   if(waitForChecks?(sample?.mbps>0&&sampledToday)||age<freshMs:daily?sampledToday:age<(sample?.mbps>0?freshMs:failureMs))continue;
    if(startChecks&&!pending.has(channel.url)&&pending.size<96){
     pending.set(channel.url,true);queue.push(channel.url);
    }
@@ -145,5 +146,6 @@ export function createMatchFeedScreen({fetchMedia,cncProxies=[],allocateCncProxy
   return {checking:checking&&(waitForChecks||daily||!(hasBaseline&&screened.length)),channels:screened.sort((a,b)=>a.bitrateMbps-b.bitrateMbps)};
  }
  screen.markUnavailable=url=>{if(url)recordSample(url,null);};
+ screen.pendingCount=()=>pending.size;
  return screen;
 }
