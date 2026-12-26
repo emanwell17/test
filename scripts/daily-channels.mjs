@@ -347,7 +347,7 @@ function scheduledKickoff(fixture){
    String(fixture.eventId||'').startsWith('leaf:'))return null;
  return start;
 }
-const streamLeadTime=10*60000;
+const streamLeadTime=5*60000;
 function playbackAvailableAt(fixture){
  const start=scheduledKickoff(fixture);
  const opensAt=start===null?null:start-streamLeadTime;
@@ -419,13 +419,14 @@ export async function listDailyChannels(fixture,{includeUnreleased=false,screenF
  if(proxyOnly){
   const key=keyForFixture;
   const record=await cachedIptvLineup(fixture);
+  const availability={playbackAvailableAt:playbackAvailableAt(record.fixture)};
   const pinned=!includeUnreleased&&screenFeeds&&savedRankedIptvLineup(key,record.fixture,settings);
-  if(pinned?.length)return {key,channels:pinned.map(({url,variantUrls,...channel})=>channel),match:null,complete:true,waitingForEvent:false};
+  if(pinned?.length)return {...availability,key,channels:pinned.map(({url,variantUrls,...channel})=>channel),match:null,complete:true,waitingForEvent:false};
   const configured=await configuredChannels(fixture,record.channels);
   const screened=!includeUnreleased&&screenFeeds?prepareRankedIptvLineup(key,record,configured,settings,screenFeeds):null;
   const lineup=includeUnreleased||!screened?configured:screened.lineup;
   const complete=includeUnreleased||!screened?.checking;
-  return {key,channels:lineup.map(({url,variantUrls,...channel})=>channel),match:null,complete,
+  return {...availability,key,channels:lineup.map(({url,variantUrls,...channel})=>channel),match:null,complete,
    waitingForEvent:complete&&!lineup.length&&Number(fixture.start)>Date.now()};
  }
  const key=fixtureKey(fixture);
@@ -682,7 +683,7 @@ export async function playDailyChannel(matchKey,channelId,access=null,{screenFee
  if(proxyOnly&&record?.playbackProvider!=='iptv-proxy')throw Object.assign(Error('Channel unavailable'),{status:404});
  if(record&&(record.streamEnded||matchHasEnded(record.fixture)))throw Object.assign(Error('This event has ended.'),{status:410});
  const opensAt=record&&playbackAvailableAt(record.fixture);
- if(opensAt&&!proxyOnly)throw Object.assign(Error('Streams open 10 minutes before kickoff.'),{status:425,playbackAvailableAt:opensAt});
+ if(opensAt)throw Object.assign(Error('Stream will be available 5mins to the game'),{status:425,playbackAvailableAt:opensAt});
  const cached=recordMatchesSource(record)?record?.channels||[]:[];
  const channels=record&&(rebelSport(record.fixture.sport)?cached:prioritizeChannels(cached));
  const settings=await adminSettings();

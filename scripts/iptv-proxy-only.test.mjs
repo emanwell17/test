@@ -43,6 +43,10 @@ test('proxy-only mode caches populated HUHU lineups and retries empty ones',asyn
   const {iptvProxyChannels}=await import('./iptv-hls-source.mjs');
   assert.ok((await iptvProxyChannels(fixture)).every(channel=>new URL(channel.url).pathname.startsWith('/hu/')));
   assert.equal(result.channels[4].locked,true);
+  assert.equal(result.playbackAvailableAt,start-5*60000);
+  const {playDailyChannel}=await import('./daily-channels.mjs');
+  await assert.rejects(playDailyChannel(result.key,result.channels[0].id),
+   error=>error.status===425&&error.playbackAvailableAt===start-5*60000);
   const {fixtureIdentity}=await import('../shared/admin-catalog.js');
   const {updateAdminSettings}=await import('./admin-store.mjs');
   const firstChannel=result.channels[0];
