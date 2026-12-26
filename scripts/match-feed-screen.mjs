@@ -32,6 +32,23 @@ export async function loadMatchFeedScreen({dataRoot,now=Date.now,...options}){
  }});
 }
 
+async function mediaSize(response){
+ const total=Number(response.headers.get('content-range')?.split('/').at(-1)||response.headers.get('content-length'));
+ if(total>0){await response.body?.cancel();return total;}
+ if(response.status===206){await response.body?.cancel();return null;}
+ const reader=response.body?.getReader();
+ let size=0;
+ try{
+  while(reader){
+   const {value,done}=await reader.read();
+   if(done)return size;
+   size+=value.byteLength;
+   if(size>16*1024*1024)return null;
+  }
+ }finally{await reader?.cancel().catch(()=>{});}
+ return null;
+}
+
 async function readPrefix(response, limit) {
  const reader=response.body?.getReader();
  const chunks=[];
@@ -82,12 +99,8 @@ async function hlsBitrate(url,request,depth=0) {
   const segment=segments.at(-2)||segments.at(-1);
   if(segment){
    const media=await request(new URL(segment.next,base).href,'bytes=0-4095');
-   const size=Number(media.status===206?media.headers.get('content-range')?.split('/').at(-1):media.headers.get('content-length'));
-   const type=media.headers.get('content-type')||'';
-   const bytes=await readPrefix(media,4096);
-   const isTs=bytes[0]===0x47&&bytes[188]===0x47;
-   const isMp4=/^(?:ftyp|styp|moof|sidx|emsg|mdat)$/.test(bytes.toString('ascii',4,8));
-   if((!isTs&&!isMp4)||/html|json/i.test(type)||playlist.includes('#EXT-X-BYTERANGE:'))return null;
+   let size=await mediaSize(media);
+   if(!size)size=await mediaSize(await request(new URL(segment.next,base).href));
    return size>0&&segment.duration>0?size*8/1e6/segment.duration:null;
   }
   for(const variant of variants.sort((a,b)=>a.rate-b.rate).slice(0,3)){

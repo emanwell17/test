@@ -384,16 +384,16 @@ function proxyLineup(channels){
 }
 function savedRankedIptvLineup(key,fixture,settings){
  const entry=database.lineups?.[key];
- return entry?.day===day()&&entry.mode==='measured-bitrate'?savedLineup(key,fixture,settings):null;
+ return entry?.day===day()&&entry.mode==='measured-bitrate-v2'?savedLineup(key,fixture,settings):null;
 }
 function prepareRankedIptvLineup(key,record,channels,settings,screenFeeds){
  const pinned=savedRankedIptvLineup(key,record.fixture,settings);
  if(pinned?.length)return {checking:false,lineup:pinned};
  const {checking,lineup}=screenIptvLineup(channels,record.fixture,screenFeeds);
  if(checking)return {checking:true,lineup:[]};
- if(lineup.length){
+ if(lineup.length&&lineup.every(channel=>channel.bitrateMbps>0)){
   database.lineups??={};
-  database.lineups[key]={day:day(),mode:'measured-bitrate',settings:lineupSettings(record.fixture,settings),channels:lineup};
+  database.lineups[key]={day:day(),mode:'measured-bitrate-v2',settings:lineupSettings(record.fixture,settings),channels:lineup};
   void save().catch(()=>{});
  }
  return {checking:false,lineup};
