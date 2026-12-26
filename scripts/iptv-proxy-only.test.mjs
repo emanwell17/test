@@ -71,7 +71,7 @@ test('proxy-only mode caches populated HUHU lineups and retries empty ones',asyn
   const screenFeeds=(channels,options)=>{
    checks++;
    assert.equal(options.waitForChecks,true);
-   assert.equal(options.metadataOnly,true);
+   assert.equal(options.metadataOnly,false);
    return {checking,channels:channels.map((channel,index)=>({...channel,bitrateMbps:index+1}))};
   };
   const pending=await listDailyChannels(fixture,{screenFeeds});

@@ -384,7 +384,7 @@ function proxyLineup(channels){
 }
 function savedRankedIptvLineup(key,fixture,settings){
  const entry=database.lineups?.[key];
- return entry?.day===day()&&entry.mode==='listed-bitrate'?savedLineup(key,fixture,settings):null;
+ return entry?.day===day()&&entry.mode==='measured-bitrate'?savedLineup(key,fixture,settings):null;
 }
 function prepareRankedIptvLineup(key,record,channels,settings,screenFeeds){
  const pinned=savedRankedIptvLineup(key,record.fixture,settings);
@@ -393,7 +393,7 @@ function prepareRankedIptvLineup(key,record,channels,settings,screenFeeds){
  if(checking)return {checking:true,lineup:[]};
  if(lineup.length){
   database.lineups??={};
-  database.lineups[key]={day:day(),mode:'listed-bitrate',settings:lineupSettings(record.fixture,settings),channels:lineup};
+  database.lineups[key]={day:day(),mode:'measured-bitrate',settings:lineupSettings(record.fixture,settings),channels:lineup};
   void save().catch(()=>{});
  }
  return {checking:false,lineup};
@@ -402,7 +402,7 @@ function screenIptvLineup(channels,fixture,screenFeeds){
  const variants=channels.flatMap(channel=>[...new Set([channel.url,...(channel.variantUrls||[])])].slice(0,3)
   .filter(url=>iptvProxyUrl(url)&&new URL(url).pathname.startsWith('/hu/'))
   .map(url=>({...channel,url,variantUrls:[url]})));
- const screened=screenFeeds(variants,{startChecks:true,waitForChecks:true,metadataOnly:true});
+ const screened=screenFeeds(variants,{startChecks:true,waitForChecks:true,metadataOnly:false});
  const rates=new Map(screened.channels.map(channel=>[channel.url,channel.bitrateMbps]));
  const candidates=variants.map(channel=>({...channel,bitrateMbps:rates.get(channel.url)}));
  return {...screened,lineup:rankIptvLineup(candidates,fixture)};
