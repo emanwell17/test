@@ -5,15 +5,16 @@ import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
-test('proxy-only mode uses event names to select HUHU playback and never falls back',async()=>{
+test('proxy-only mode caches populated HUHU lineups and retries empty ones',async({mock})=>{
  const directory=await mkdtemp(join(tmpdir(),'scorezone-proxy-test-'));
  const start=Date.now()+3600000;
+ let lateListing=false;
  const upstream=http.createServer((req,res)=>{
   res.setHeader('Content-Type','application/json');
   if(req.url==='/epg.xml'){
    const stamp=t=>new Date(t).toISOString().slice(0,19).replace(/\D/g,'')+' +0000';
    const programme=(channel,title)=>`<programme channel="${channel}" start="${stamp(start)}" stop="${stamp(start+7200000)}"><title>${title}</title></programme>`;
-   res.end(`<tv>${programme('huhu-test','Manchester City vs Hull City')}${programme('huhu-test','Arsenal vs Chelsea')}${programme('huhu-extra','Arsenal vs Chelsea')}</tv>`);
+   res.end(`<tv>${programme('huhu-test','Manchester City vs Hull City')}${programme('huhu-test','Arsenal vs Chelsea')}${programme('huhu-extra','Arsenal vs Chelsea')}${lateListing?programme('huhu-extra','Arsenal vs Liverpool'):''}</tv>`);
    return;
   }
   if(req.url==='/api/channels.json'){
@@ -60,6 +61,12 @@ test('proxy-only mode uses event names to select HUHU playback and never falls b
   assert.deepEqual(guideOnly.channels.map(channel=>channel.name),['UK Sports HD']);
   const formerPpvFixture=await listDailyChannels({...fixture,eventId:'ppv:0123456789abcdef01234567'});
   assert.deepEqual(formerPpvFixture.channels.map(channel=>channel.name),result.channels.map(channel=>channel.name));
+  const observedAt=Date.now();
+  lateListing=true;
+  assert.deepEqual((await listDailyChannels({...fixture,away:'Liverpool'})).channels,[]);
+  mock.method(Date,'now',()=>observedAt+5*60000+1000);
+  assert.deepEqual((await listDailyChannels({...fixture,away:'Liverpool'})).channels.map(channel=>channel.name),['Extra Sports']);
+  assert.deepEqual((await listDailyChannels(fixture)).channels,result.channels);
  }finally{
   await new Promise(resolve=>upstream.close(resolve));
   await new Promise(resolve=>setTimeout(resolve,150));

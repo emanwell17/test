@@ -164,14 +164,13 @@ const iptvScanInterval=5*60000;
 const iptvLineupKey=fixture=>createHash('sha256').update(fixtureIdentity(fixture)).digest('hex').slice(0,24);
 function prepareIptvLineup(fixture){
  const key=iptvLineupKey(fixture),today=day(),saved=database.matches[key];
- const scheduleReady=database.iptvScheduleDay===today;
  if(saved?.playbackProvider==='iptv-proxy'&&saved.preparedDay===today&&
-  (scheduleReady?saved.daddyDayReady:saved.checkedAt>Date.now()-iptvScanInterval))return Promise.resolve(saved);
+  (saved.channels?.length || saved.checkedAt>Date.now()-iptvScanInterval))return Promise.resolve(saved);
  const pending=iptvLineupPending.get(key);
  if(pending)return pending;
  const job=(async()=>{
   const channels=await iptvProxyChannels(fixture);
-  const record={fixture,channels,match:null,playbackProvider:'iptv-proxy',preparedDay:today,daddyDayReady:scheduleReady,checkedAt:Date.now()};
+  const record={fixture,channels,match:null,playbackProvider:'iptv-proxy',preparedDay:today,checkedAt:Date.now()};
   database.matches[key]=record;
   void save().catch(()=>{});
   return record;
@@ -182,7 +181,7 @@ function prepareIptvLineup(fixture){
 async function cachedIptvLineup(fixture){
  const saved=database.matches[iptvLineupKey(fixture)];
  if(saved?.playbackProvider==='iptv-proxy'&&saved.channels?.length){
-  if(saved.preparedDay!==day()||!saved.daddyDayReady)void prepareIptvLineup(fixture).catch(()=>{});
+  if(saved.preparedDay!==day())void prepareIptvLineup(fixture).catch(()=>{});
   return saved;
  }
  return prepareIptvLineup(fixture);
@@ -209,9 +208,16 @@ export async function prepareDailyChannels(){
   if(dailyIptv&&database.iptvScheduleDay!==today&&!await hasDaddyEventsOn(today))return;
   const source=dailyIptv?null:await inputs();database.version=cacheVersion;
   const indexReady=dailyIptv||Boolean(source?.index?.size);
- if(database.day===today&&(!dailyIptv||database.iptvScheduleDay===today)&&database.completedSports.length===Object.keys(sports).length&&!indexReady)database.completedSports=[];
- if(database.day===today&&(!dailyIptv||database.iptvScheduleDay===today)&&database.completedSports.length===Object.keys(sports).length){
-   if(dailyIptv)return;
+  if(database.day===today&&(!dailyIptv||database.iptvScheduleDay===today)&&database.completedSports.length===Object.keys(sports).length&&!indexReady)database.completedSports=[];
+  if(database.day===today&&(!dailyIptv||database.iptvScheduleDay===today)&&database.completedSports.length===Object.keys(sports).length){
+   if(dailyIptv){
+    for(const record of Object.values(database.matches)){
+     if(record.playbackProvider!=='iptv-proxy'||record.channels?.length||record.streamEnded||
+      record.checkedAt>Date.now()-iptvScanInterval)continue;
+     await storeFixture(record.fixture,source).catch(()=>{});
+    }
+    return;
+   }
    // Re-match stored fixtures against schedule updates; channel URLs and the
    // daily IPTV index remain reusable without resolving any playback links.
    for(const record of Object.values(database.matches))await storeFixture(record.fixture,source);
@@ -742,7 +748,7 @@ export async function refreshMatchEndings(){
 export function startDailyPreparation({screenFeeds}={}){
  if(proxyOnly&&!dailyIptv)return ()=>{};
  void prepareDailyChannels().catch(()=>{});
- const dailyTimerMs=()=>dailyIptv||(dailyPlaylist?.day===day()&&dailyPlaylist?.index?.size)?iptvScanInterval:30000;
+ const dailyTimerMs=()=>!dailyIptv&&dailyPlaylist?.day===day()&&dailyPlaylist?.index?.size?iptvScanInterval:30000;
  timer=setInterval(()=>{void prepareDailyChannels().catch(()=>{});},dailyTimerMs());timer.unref();
  if(dailyIptv)return ()=>clearInterval(timer);
  const warmed=new Map();
