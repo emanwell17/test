@@ -97,6 +97,16 @@ async function hlsBitrate(url,request,depth=0) {
   return null;
 }
 
+async function advertisedHlsBitrate(url,request){
+ const playlist=(await readPrefix(await request(url),65536)).toString('utf8');
+ if(!playlist.startsWith('#EXTM3U'))return null;
+ const rates=playlist.split(/\r?\n/).filter(line=>line.startsWith('#EXT-X-STREAM-INF:'))
+  .map(line=>Number(line.match(/(?:[:,])AVERAGE-BANDWIDTH=(\d+)/)?.[1]||
+    line.match(/(?:[:,])BANDWIDTH=(\d+)/)?.[1]))
+  .filter(rate=>rate>0);
+ return rates.length?Math.min(...rates)/1e6:null;
+}
+
 export function createMatchFeedScreen({fetchMedia,cncProxies=[],allocateCncProxy,now=Date.now,initial=[],onChange}){
  const samples=new Map(initial),pending=new Map(),queue=[];
  let active=0;
@@ -106,28 +116,29 @@ export function createMatchFeedScreen({fetchMedia,cncProxies=[],allocateCncProxy
   while(samples.size>1024)samples.delete(samples.keys().next().value);
   onChange?.(samples);
  }
- async function probe(url){
+ async function probe(url,metadataOnly){
   const isTransport=Boolean(rebelMediaUrl(url));
   const lease=isTransport?undefined:allocateCncProxy?.(url,{probe:true});
   const dispatcher=lease?cncProxies[lease.index]:undefined;
   try{
    const signal=AbortSignal.timeout(12000);
    const request=(value,range)=>fetchMedia(value,0,{dispatcher,range,signal,stream:true,localTestMedia:!isTransport});
+   if(metadataOnly)return await advertisedHlsBitrate(url,request);
    if(!isTransport)return await hlsBitrate(url,request);
    return transportBitrate(await readPrefix(await request(url),256*1024));
   }finally{lease?.release();}
  }
  function drain(){
   while(active<4&&queue.length){
-   const url=queue.shift();
+   const {url,metadataOnly}=queue.shift();
    const previous=samples.get(url);
    active++;
-   void probe(url).catch(()=>null).then(mbps=>{
+   void probe(url,metadataOnly).catch(()=>null).then(mbps=>{
     if(samples.get(url)===previous)recordSample(url,mbps);
    }).finally(()=>{pending.delete(url);active--;drain();});
   }
  }
- function screen(channels,{startChecks=false,daily=false,waitForChecks=false}={}){
+ function screen(channels,{startChecks=false,daily=false,waitForChecks=false,metadataOnly=false}={}){
   const screened=[];
   let checking=false,hasBaseline=true;
   for(const channel of channels){
@@ -138,7 +149,7 @@ export function createMatchFeedScreen({fetchMedia,cncProxies=[],allocateCncProxy
    const sampledToday=sample&&qualityDay(sample.checkedAt)===qualityDay(time);
    if(waitForChecks?(sample?.mbps>0&&sampledToday)||age<freshMs:daily?sampledToday:age<(sample?.mbps>0?freshMs:failureMs))continue;
    if(startChecks&&!pending.has(channel.url)&&pending.size<96){
-    pending.set(channel.url,true);queue.push(channel.url);
+    pending.set(channel.url,true);queue.push({url:channel.url,metadataOnly});
    }
    checking ||= startChecks||pending.has(channel.url);
   }

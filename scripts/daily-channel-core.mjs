@@ -47,26 +47,30 @@ function feedLanguage(channel){
  if(/\b(?:universo|telemundo|univision|tudn|espa[nñ]ol|spanish)\b/i.test(name))return 'es';
  if(/\b(?:rds|tva|fran[cç]ais|french)\b/i.test(name))return 'fr';
  const language=String(channel.language||'').trim().toLowerCase();
- if(/^(?:eng|english)$/.test(language)||/\benglish\b/i.test(name))return 'en';
+ if(/^(?:eng|english)$/.test(language)||/\b(?:english|hub premier)\b/i.test(name))return 'en';
  if(/^[a-z]{2}(?:[-_][a-z]{2})?$/.test(language))return language.slice(0,2);
  return languageByRegion[feedRegion(channel)];
 }
 
-export function verifiedIptvLineup(channels,fixture){
- const candidates=channels.filter(c=>Number.isFinite(c.bitrateMbps)&&c.bitrateMbps>0);
+export function rankIptvLineup(channels,fixture){
  const country=String(fixture.country||'').trim().toLowerCase();
  const competition=String(fixture.competition||'');
- const local=countryRegions.get(country)||(country||(/\bserie a\b/i.test(competition)?'it':''));
+ const premierLeague=fixture.sport==='football'&&/^premier league$/i.test(competition.trim())&&(!country||countryRegions.get(country)==='uk'||country==='gb');
+ const local=premierLeague?'uk':countryRegions.get(country)||(country||(/\bserie a\b/i.test(competition)?'it':''));
  const isLocal=c=>Boolean(local)&&feedRegion(c)===local;
  const isEnglish=c=>feedLanguage(c)==='en';
- const high=[...candidates].sort((a,b)=>b.bitrateMbps-a.bitrateMbps).filter(c=>c.adminLocked!==false);
- const premium=high.find(isLocal)||high.find(isEnglish)||high[0];
- const free=candidates.filter(c=>!c.locked&&c.id!==premium?.id).sort((a,b)=>a.bitrateMbps-b.bitrateMbps);
+ const preferred=channels.filter(c=>isLocal(c)||isEnglish(c));
+ const candidates=premierLeague?preferred:(preferred.length?preferred:channels);
+ const lowRate=c=>c.bitrateMbps>0?c.bitrateMbps:Infinity;
+ const highRate=c=>c.bitrateMbps>0?c.bitrateMbps:-Infinity;
+ const high=[...candidates].sort((a,b)=>highRate(b)-highRate(a)).filter(c=>c.adminLocked!==false);
+ const premium=high.find(isLocal)||high.find(isEnglish)||high[0]||(!premierLeague?channels.find(c=>c.locked&&c.adminLocked!==false):null);
+ const free=candidates.filter(c=>!c.locked&&c.id!==premium?.id).sort((a,b)=>lowRate(a)-lowRate(b));
  const english=free.find(isEnglish);
  const localFeed=free.find(c=>c.id!==english?.id&&isLocal(c));
  const ordered=[english,localFeed,...free].filter(Boolean);
  const open=ordered.filter((c,i)=>ordered.findIndex(other=>other.id===c.id)===i)
-  .slice(0,2).sort((a,b)=>a.bitrateMbps-b.bitrateMbps);
+  .slice(0,2).sort((a,b)=>lowRate(a)-lowRate(b));
  return [...open,...(premium?[{...premium,adminLocked:true,locked:true}]:[])];
 }
 

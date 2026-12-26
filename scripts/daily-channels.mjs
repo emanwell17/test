@@ -20,7 +20,7 @@ import {ensureLocalRelay,ensureLocalRestream} from './local-relay-process.mjs';
 import {readFile,writeFile,mkdir,rename} from 'node:fs/promises';
 import {channelIdentity,parseDaddySchedule,matchDaddyEvent} from '../src/daddy-matching.js';
 import {normalizeLiveScore,includeCatalogEvent} from '../src/livescore-catalog.js';
-import {fixtureKey,parsePlaylist,providerPlaylistUrls,playlistIndex,prepareFixture,createPlaybackResolver,prioritizeChannels,matchChannelLineup,verifiedIptvLineup} from './daily-channel-core.mjs';
+import {fixtureKey,parsePlaylist,providerPlaylistUrls,playlistIndex,prepareFixture,createPlaybackResolver,prioritizeChannels,matchChannelLineup,rankIptvLineup} from './daily-channel-core.mjs';
 const root=pathToFileURL(join(dataRoot,'daily-channels')+sep);
 const sports={football:'soccer',basketball:'basketball','american-football':'american-football',hockey:'hockey',baseball:'baseball','motor-sports':'motorsport',fight:'boxing',tennis:'tennis',rugby:'rugby-union',golf:'golf',billiards:'billiards',afl:'afl',darts:'darts',cricket:'cricket',other:'other'};
 const day=(time=Date.now())=>new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Lagos',year:'numeric',month:'2-digit',day:'2-digit'}).format(time);
@@ -382,17 +382,18 @@ function proxyLineup(channels){
  const open=proxy.filter(c=>!c.locked).slice(0,2),locked=proxy.find(c=>c.locked);
  return [...open,...(locked?[locked]:[]),...channels.filter(c=>c.adminAdded&&!proxy.includes(c))];
 }
-function savedIptvLineup(key,fixture,settings){
- return database.lineups?.[key]?.day===day()?savedLineup(key,fixture,settings):null;
+function savedRankedIptvLineup(key,fixture,settings){
+ const entry=database.lineups?.[key];
+ return entry?.day===day()&&entry.mode==='listed-bitrate'?savedLineup(key,fixture,settings):null;
 }
-function prepareVerifiedIptvLineup(key,record,channels,settings,screenFeeds){
- const pinned=savedIptvLineup(key,record.fixture,settings);
+function prepareRankedIptvLineup(key,record,channels,settings,screenFeeds){
+ const pinned=savedRankedIptvLineup(key,record.fixture,settings);
  if(pinned?.length)return {checking:false,lineup:pinned};
  const {checking,lineup}=screenIptvLineup(channels,record.fixture,screenFeeds);
  if(checking)return {checking:true,lineup:[]};
  if(lineup.length){
   database.lineups??={};
-  database.lineups[key]={day:day(),settings:lineupSettings(record.fixture,settings),channels:lineup};
+  database.lineups[key]={day:day(),mode:'listed-bitrate',settings:lineupSettings(record.fixture,settings),channels:lineup};
   void save().catch(()=>{});
  }
  return {checking:false,lineup};
@@ -401,8 +402,10 @@ function screenIptvLineup(channels,fixture,screenFeeds){
  const variants=channels.flatMap(channel=>[...new Set([channel.url,...(channel.variantUrls||[])])].slice(0,3)
   .filter(url=>iptvProxyUrl(url)&&new URL(url).pathname.startsWith('/hu/'))
   .map(url=>({...channel,url,variantUrls:[url]})));
- const screened=screenFeeds(variants,{startChecks:true,waitForChecks:true});
- return {...screened,lineup:verifiedIptvLineup(screened.channels,fixture)};
+ const screened=screenFeeds(variants,{startChecks:true,waitForChecks:true,metadataOnly:true});
+ const rates=new Map(screened.channels.map(channel=>[channel.url,channel.bitrateMbps]));
+ const candidates=variants.map(channel=>({...channel,bitrateMbps:rates.get(channel.url)}));
+ return {...screened,lineup:rankIptvLineup(candidates,fixture)};
 }
 export async function listDailyChannels(fixture,{includeUnreleased=false,screenFeeds}={}){
  const settings=await adminSettings();
@@ -416,10 +419,10 @@ export async function listDailyChannels(fixture,{includeUnreleased=false,screenF
  if(proxyOnly){
   const key=keyForFixture;
   const record=await cachedIptvLineup(fixture);
-  const pinned=!includeUnreleased&&screenFeeds&&savedIptvLineup(key,record.fixture,settings);
+  const pinned=!includeUnreleased&&screenFeeds&&savedRankedIptvLineup(key,record.fixture,settings);
   if(pinned?.length)return {key,channels:pinned.map(({url,variantUrls,...channel})=>channel),match:null,complete:true,waitingForEvent:false};
   const configured=await configuredChannels(fixture,record.channels);
-  const screened=!includeUnreleased&&screenFeeds?prepareVerifiedIptvLineup(key,record,configured,settings,screenFeeds):null;
+  const screened=!includeUnreleased&&screenFeeds?prepareRankedIptvLineup(key,record,configured,settings,screenFeeds):null;
   const lineup=includeUnreleased||!screened?configured:screened.lineup;
   const complete=includeUnreleased||!screened?.checking;
   return {key,channels:lineup.map(({url,variantUrls,...channel})=>channel),match:null,complete,
@@ -684,13 +687,13 @@ export async function playDailyChannel(matchKey,channelId,access=null,{screenFee
  const channels=record&&(rebelSport(record.fixture.sport)?cached:prioritizeChannels(cached));
  const settings=await adminSettings();
  if(record&&fixtureDisabled(record.fixture,settings))throw Error('Unknown channel');
- const pinned=record&&(proxyOnly?(screenFeeds?savedIptvLineup(matchKey,record.fixture,settings):null):savedLineup(matchKey,record.fixture,settings));
+ const pinned=record&&(proxyOnly?(screenFeeds?savedRankedIptvLineup(matchKey,record.fixture,settings):null):savedLineup(matchKey,record.fixture,settings));
  let reference=pinned?.find(c=>c.id===channelId);
  if(!pinned){
   const configured=record?await configuredChannels(record.fixture,channels):[];
   const screened=proxyOnly?{checking:false,channels:configured}:screenFeeds?screenFeeds(configured):{checking:false,channels:configured};
   const manualFightChannel=record?.fixture.sport==='fight'&&settings.streams?.[fixtureIdentity(record.fixture)]?.[channelId]?.enabled===true;
-  reference=proxyOnly?(screenFeeds?prepareVerifiedIptvLineup(matchKey,record,configured,settings,screenFeeds).lineup:configured).find(c=>c.id===channelId):(manualFightChannel&&configured.find(channel=>channel.id===channelId))||!screened.checking&&withAdminChannels(matchChannelLineup(screened.channels,[],screenFeeds?record?.fixture:undefined,configured),screened.channels,record?.fixture||{},settings).find(c=>c.id===channelId);
+  reference=proxyOnly?(screenFeeds?prepareRankedIptvLineup(matchKey,record,configured,settings,screenFeeds).lineup:configured).find(c=>c.id===channelId):(manualFightChannel&&configured.find(channel=>channel.id===channelId))||!screened.checking&&withAdminChannels(matchChannelLineup(screened.channels,[],screenFeeds?record?.fixture:undefined,configured),screened.channels,record?.fixture||{},settings).find(c=>c.id===channelId);
  }
  if(!reference || excludedCodec(reference))throw Error('Unknown channel');
  if(streamTier(reference).locked && (!access?.premium || access.expiresAt<=Date.now())){const error=Error('Premium required');error.status=403;throw error;}
@@ -782,13 +785,13 @@ async function warmIptvLineups(screenFeeds,attempts){
   const start=Number(record.fixture.start);
   return record.playbackProvider==='iptv-proxy'&&record.channels?.length&&
    start>=now-2*3600000&&start<=now+15*60000&&!record.streamEnded&&!matchHasEnded(record.fixture)&&
-   !fixtureDisabled(record.fixture,settings)&&!savedIptvLineup(key,record.fixture,settings)?.length&&
+   !fixtureDisabled(record.fixture,settings)&&!savedRankedIptvLineup(key,record.fixture,settings)?.length&&
    (attempts.get(key)||0)<=now;
  }).sort(([,a],[,b])=>a.fixture.start-b.fixture.start);
  for(const [key,record] of candidates.slice(0,2)){
   if(screenFeeds.pendingCount?.()>=12)break;
   const channels=await configuredChannels(record.fixture,record.channels);
-  const {checking}=prepareVerifiedIptvLineup(key,record,channels,settings,screenFeeds);
+  const {checking}=prepareRankedIptvLineup(key,record,channels,settings,screenFeeds);
   attempts.set(key,now+(checking?15000:60000));
  }
  for(const [key,expires] of attempts)if(expires<=now)attempts.delete(key);
