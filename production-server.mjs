@@ -34,7 +34,9 @@ if(process.env.ADMIN_ORIGIN){
 const origins=new Set([...SITE_ORIGINS,...(adminOrigin?[adminOrigin]:[])]);
 const proxyIps=[],cncProxies=[];
 const allocateCncProxy=undefined;
-const screenFeeds=await loadMatchFeedScreen({dataRoot:storage.path,fetchMedia,cncProxies,allocateCncProxy});
+const screenFeeds=await loadMatchFeedScreen({dataRoot:storage.path,fetchMedia:(url,depth,options)=>
+ new URL(url).origin===iptvProxyOrigin()?relay.fetchProbe(url,options):fetchMedia(url,depth,options),
+ cncProxies,allocateCncProxy});
 const relay=createRelay({prefetchSegments:false,secret:process.env.RELAY_SECRET,apiKey:process.env.SESSION_API_KEY,allowedOrigins:[...origins],ttlSeconds:600,cacheBytes:64*1024*1024,segmentGraceMs:30000,cncProxies,allocateCncProxy,localTestMedia:Boolean(allocateCncProxy),onMediaFailure:screenFeeds.markUnavailable});
 const proxyRelay=proxyIps.length?createRelay({
  secret:createHmac('sha256',process.env.RELAY_SECRET).update('scorezone-admin-cnc-playback').digest('hex'),

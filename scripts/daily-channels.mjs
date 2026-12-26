@@ -20,7 +20,7 @@ import {ensureLocalRelay,ensureLocalRestream} from './local-relay-process.mjs';
 import {readFile,writeFile,mkdir,rename} from 'node:fs/promises';
 import {channelIdentity,parseDaddySchedule,matchDaddyEvent} from '../src/daddy-matching.js';
 import {normalizeLiveScore,includeCatalogEvent} from '../src/livescore-catalog.js';
-import {fixtureKey,parsePlaylist,providerPlaylistUrls,playlistIndex,prepareFixture,createPlaybackResolver,prioritizeChannels,matchChannelLineup} from './daily-channel-core.mjs';
+import {fixtureKey,parsePlaylist,providerPlaylistUrls,playlistIndex,prepareFixture,createPlaybackResolver,prioritizeChannels,matchChannelLineup,verifiedIptvLineup} from './daily-channel-core.mjs';
 const root=pathToFileURL(join(dataRoot,'daily-channels')+sep);
 const sports={football:'soccer',basketball:'basketball','american-football':'american-football',hockey:'hockey',baseball:'baseball','motor-sports':'motorsport',fight:'boxing',tennis:'tennis',rugby:'rugby-union',golf:'golf',billiards:'billiards',afl:'afl',darts:'darts',cricket:'cricket',other:'other'};
 const day=(time=Date.now())=>new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Lagos',year:'numeric',month:'2-digit',day:'2-digit'}).format(time);
@@ -382,6 +382,13 @@ function proxyLineup(channels){
  const open=proxy.filter(c=>!c.locked).slice(0,2),locked=proxy.find(c=>c.locked);
  return [...open,...(locked?[locked]:[]),...channels.filter(c=>c.adminAdded&&!proxy.includes(c))];
 }
+function screenIptvLineup(channels,fixture,screenFeeds){
+ const variants=channels.flatMap(channel=>[...new Set([channel.url,...(channel.variantUrls||[])])].slice(0,3)
+  .filter(url=>iptvProxyUrl(url)&&new URL(url).pathname.startsWith('/hu/'))
+  .map(url=>({...channel,url,variantUrls:[url]})));
+ const screened=screenFeeds(variants,{startChecks:true});
+ return {...screened,lineup:verifiedIptvLineup(screened.channels,fixture)};
+}
 export async function listDailyChannels(fixture,{includeUnreleased=false,screenFeeds}={}){
  const settings=await adminSettings();
  if(fixtureDisabled(fixture,settings))return {channels:[],match:null,complete:true};
@@ -393,11 +400,13 @@ export async function listDailyChannels(fixture,{includeUnreleased=false,screenF
  }
  if(proxyOnly){
   const key=keyForFixture;
-  const {channels}=await cachedIptvLineup(fixture);
-  const configured=await configuredChannels(fixture,channels);
-  const lineup=proxyLineup(configured)||configured;
-  return {key,channels:lineup.map(({url,variantUrls,...channel})=>channel),match:null,complete:true,
-   waitingForEvent:!configured.length&&Number(fixture.start)>Date.now()};
+  const record=await cachedIptvLineup(fixture);
+  const configured=await configuredChannels(fixture,record.channels);
+  const screened=screenFeeds?screenIptvLineup(configured,record.fixture,screenFeeds):null;
+  const lineup=includeUnreleased||!screened?configured:screened.lineup;
+  const complete=includeUnreleased||!screened?.checking;
+  return {key,channels:lineup.map(({url,variantUrls,...channel})=>channel),match:null,complete,
+   waitingForEvent:complete&&!lineup.length&&Number(fixture.start)>Date.now()};
  }
  const key=fixtureKey(fixture);
  const pinned=!includeUnreleased&&savedLineup(key,fixture,settings);
@@ -573,11 +582,11 @@ async function resolveSource(stableUrl,reference){
 }
 
 const relaySources=new Map();
-async function issueRelaySession(url,expiresAt,{local=false}={}){
+async function issueRelaySession(url,expiresAt,{local=false,feed}={}){
  const expiry=sourceExpiry(url);if(expiry)expiresAt=Math.min(expiresAt||Infinity,expiry);
  const remote=local?null:playbackRelay();
  const key=remote?.apiKey||await sessionApiKey();
- const r=await fetch(`${remote?.origin||relayInternalOrigin}/api/sessions`,{method:'POST',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:JSON.stringify({url,validate:false,...(expiresAt?{expiresAt}:{})}),signal:AbortSignal.timeout(15000),redirect:'error'});
+ const r=await fetch(`${remote?.origin||relayInternalOrigin}/api/sessions`,{method:'POST',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:JSON.stringify({url,validate:false,...(feed?{feedId:feed.id,feedName:feed.name}:{}),...(expiresAt?{expiresAt}:{})}),signal:AbortSignal.timeout(15000),redirect:'error'});
  if(!r.ok)throw Error('Relay unavailable');const ticket=await r.json();
  if(!/^\/hls\/[\w-]+\/index\.m3u8$/.test(ticket.path||'')||!(ticket.expiresAt>Date.now()))throw Error('Invalid relay session');
  return ticket;
@@ -664,10 +673,14 @@ export async function playDailyChannel(matchKey,channelId,access=null,{screenFee
   const configured=record?await configuredChannels(record.fixture,channels):[];
   const screened=proxyOnly?{checking:false,channels:configured}:screenFeeds?screenFeeds(configured):{checking:false,channels:configured};
   const manualFightChannel=record?.fixture.sport==='fight'&&settings.streams?.[fixtureIdentity(record.fixture)]?.[channelId]?.enabled===true;
-  reference=proxyOnly?configured.find(c=>c.id===channelId):(manualFightChannel&&configured.find(channel=>channel.id===channelId))||!screened.checking&&withAdminChannels(matchChannelLineup(screened.channels,[],screenFeeds?record?.fixture:undefined,configured),screened.channels,record?.fixture||{},settings).find(c=>c.id===channelId);
+  reference=proxyOnly?(screenFeeds?screenIptvLineup(configured,record.fixture,screenFeeds).lineup:configured).find(c=>c.id===channelId):(manualFightChannel&&configured.find(channel=>channel.id===channelId))||!screened.checking&&withAdminChannels(matchChannelLineup(screened.channels,[],screenFeeds?record?.fixture:undefined,configured),screened.channels,record?.fixture||{},settings).find(c=>c.id===channelId);
  }
  if(!reference || excludedCodec(reference))throw Error('Unknown channel');
  if(streamTier(reference).locked && (!access?.premium || access.expiresAt<=Date.now())){const error=Error('Premium required');error.status=403;throw error;}
+ if(proxyOnly&&screenFeeds){
+  const ticket=await issueRelaySession(reference.url,reference.locked?access.expiresAt:undefined,{local:true,feed:reference});
+  return {url:publicOrigin+ticket.path,expiresAt:ticket.expiresAt,id:reference.id,name:reference.name,locked:reference.locked};
+ }
  let session=await resolvePlayback(reference);
  if(streamTier(reference).locked&&reference.provider==='IPTV HLS Proxy'){
   const ticket=await issueRelaySession(relaySources.get(reference.id)||reference.url,access.expiresAt,{local:true});

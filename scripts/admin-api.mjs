@@ -34,7 +34,7 @@ export async function adminApi(request,{playlist,listChannels,listPublicChannels
     const feedId=String(channel.url).match(/^https:\/\/sxcce\.dpdns\.org\/live\/(\d+)\.m3u8$/)?.[1];
     if(feedId&&channel.name)names.set(feedId,channel.name);
    }
-   return Response.json({hours:hours.map(row=>({...row,feedName:names.get(row.feedId)}))});
+   return Response.json({hours:hours.map(row=>({...row,feedName:row.feedName||names.get(row.feedId)}))});
   }
   if(url.pathname==='/api/admin/site/cnc-proxies'&&request.method==='GET'){
    return Response.json({ips:cncProxyPicker?.ips||[]});

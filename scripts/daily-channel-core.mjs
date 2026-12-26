@@ -37,6 +37,11 @@ for(const country of ['england','scotland','wales','northern ireland','uk'])coun
 countryRegions.set('turkiye','tr');
 countryRegions.set('türkiye','tr');
 
+function feedRegion(channel){
+ const group=String(channel.group||'').trim().toLowerCase();
+ return channelIdentity(channel.name).region||countryRegions.get(group)||group;
+}
+
 function feedLanguage(channel){
  const name=String(channel.name).normalize('NFKC');
  if(/\b(?:universo|telemundo|univision|tudn|espa[nñ]ol|spanish)\b/i.test(name))return 'es';
@@ -44,7 +49,25 @@ function feedLanguage(channel){
  const language=String(channel.language||'').trim().toLowerCase();
  if(/^(?:eng|english)$/.test(language)||/\benglish\b/i.test(name))return 'en';
  if(/^[a-z]{2}(?:[-_][a-z]{2})?$/.test(language))return language.slice(0,2);
- return languageByRegion[channelIdentity(name).region];
+ return languageByRegion[feedRegion(channel)];
+}
+
+export function verifiedIptvLineup(channels,fixture){
+ const candidates=channels.filter(c=>Number.isFinite(c.bitrateMbps)&&c.bitrateMbps>0);
+ const country=String(fixture.country||'').trim().toLowerCase();
+ const competition=String(fixture.competition||'');
+ const local=countryRegions.get(country)||(country||(/\bserie a\b/i.test(competition)?'it':''));
+ const isLocal=c=>Boolean(local)&&feedRegion(c)===local;
+ const isEnglish=c=>feedLanguage(c)==='en';
+ const high=[...candidates].sort((a,b)=>b.bitrateMbps-a.bitrateMbps).filter(c=>c.adminLocked!==false);
+ const premium=high.find(isLocal)||high.find(isEnglish)||high[0];
+ const free=candidates.filter(c=>!c.locked&&c.id!==premium?.id).sort((a,b)=>a.bitrateMbps-b.bitrateMbps);
+ const english=free.find(isEnglish);
+ const localFeed=free.find(c=>c.id!==english?.id&&isLocal(c));
+ const ordered=[english,localFeed,...free].filter(Boolean);
+ const open=ordered.filter((c,i)=>ordered.findIndex(other=>other.id===c.id)===i)
+  .slice(0,2).sort((a,b)=>a.bitrateMbps-b.bitrateMbps);
+ return [...open,...(premium?[{...premium,adminLocked:true,locked:true}]:[])];
 }
 
 export function matchChannelLineup(channels,previous=[],fixture,configured=channels) {

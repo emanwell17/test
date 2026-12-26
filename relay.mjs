@@ -216,6 +216,13 @@ export function createRelay({ secret, apiKey, allowedOrigins = [], ttlSeconds = 
     }catch{return null;}
   }
   const target=(value,root=false)=>trustedProxy(value,root)||(localTestMedia?localTestMediaTarget(value):mediaTarget(value,root));
+  async function fetchProbe(value,options){
+    const url=trustedProxy(value);
+    if(!url||!url.pathname.startsWith('/hu/'))throw fail('Invalid IPTV probe target');
+    const response=await fetch(url,{redirect:'error',signal:options.signal,headers:options.range?{Range:options.range}:{}});
+    if(!response.ok){await response.body?.cancel();throw fail('IPTV probe failed',response.status);}
+    return response;
+  }
   async function fetchTrusted(url){
     const response=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(30000)});
     if(!response.ok)throw fail(`IPTV proxy returned HTTP ${response.status}`,response.status>=500?502:response.status);
@@ -260,16 +267,16 @@ export function createRelay({ secret, apiKey, allowedOrigins = [], ttlSeconds = 
   }
   const mediaCacheKey = (url, proxyIndex) => proxyIndex === undefined ? url : `${proxyIndex}:${url}`;
   const feedHours = new Map();
-  function countFeed(stream, metric, amount = 1) {
-    if (!segmentGraceMs || !stream) return;
-    const feed = new URL(stream).pathname.match(/^\/live\/(\d+)\.m3u8$/)?.[1];
+  function countFeed(stream, metric, amount = 1, meter) {
+    if (!segmentGraceMs || (!stream&&!meter)) return;
+    const feed = meter?.id || new URL(stream).pathname.match(/^\/live\/(\d+)\.m3u8$/)?.[1];
     if (!feed) return;
     const hour = Math.floor(now() / 3600000);
     for (const key of feedHours.keys()) if (key <= hour - 48) feedHours.delete(key);
     if (!feedHours.has(hour)) feedHours.set(hour, new Map());
     const row = feedHours.get(hour);
     const id = row.has(feed) || row.size < 512 ? feed : 'other';
-    const counts = row.get(id) || {};
+    const counts = row.get(id) || (meter && id!=='other' ? {feedName:meter.name} : {});
     counts[metric] = (counts[metric] || 0) + amount;
     row.set(id, counts);
   }
@@ -286,29 +293,29 @@ export function createRelay({ secret, apiKey, allowedOrigins = [], ttlSeconds = 
   }
   if (segmentGraceMs) setInterval(discardExpired, 5000).unref();
 
-  async function get(url, proxyIndex, stream) {
+  async function get(url, proxyIndex, stream, meter) {
     const cacheKey = mediaCacheKey(url, proxyIndex);
     const cached = cache.get(cacheKey);
     if (cached && cached.until > now()) {
-      countFeed(stream, 'cacheHits');
+      countFeed(stream, 'cacheHits',1,meter);
       cache.delete(cacheKey); cache.set(cacheKey, cached);
       return { ...cached, cacheStatus: 'HIT' };
     }
     if (cached) { used -= cached.body.length; cache.delete(cacheKey); }
     const inFlight = pending.get(cacheKey);
     if (inFlight) {
-      countFeed(stream, 'coalescedRequests');
+      countFeed(stream, 'coalescedRequests',1,meter);
       return { ...await inFlight, cacheStatus: 'COALESCED' };
     }
     if (active >= maxConcurrent) throw fail('Relay is busy; retry shortly', 503);
-    countFeed(stream, 'cacheMisses');
+    countFeed(stream, 'cacheMisses',1,meter);
     active++;
     const job = (async () => {
       target(url);
       const dispatcher = cncProxies[proxyIndex];
       if (proxyIndex !== undefined && !dispatcher) throw fail('CNC playback proxy unavailable', 503);
       const result = trustedProxy(url) ? await fetchTrusted(url) : dispatcher ? await fetcher(url, 0, {dispatcher, localTestMedia}) : await fetcher(url);
-      if (dispatcher && Buffer.isBuffer(result.body)) countFeed(stream, 'upstreamBytes', result.body.length);
+      if ((dispatcher||meter) && Buffer.isBuffer(result.body)) countFeed(stream, 'upstreamBytes', result.body.length,meter);
       if (!Buffer.isBuffer(result.body) || result.body.length > 32 * 1024 * 1024) throw fail('Invalid upstream response', 502);
       const playlist = result.body.subarray(0, 7).toString() === '#EXTM3U';
       if (!playlist && /text\/html|application\/json/i.test(result.type)) throw fail('Upstream returned an error document', 502);
@@ -335,13 +342,13 @@ export function createRelay({ secret, apiKey, allowedOrigins = [], ttlSeconds = 
       recentFailures.delete(u.hostname+':'+channel);recentFailures.set(u.hostname+':'+channel,info);while(recentFailures.size>32)recentFailures.delete(recentFailures.keys().next().value);throw error;
     } finally { pending.delete(cacheKey); active--; }
   }
-  function rewrite(text, source, expires, proxyIndex, stream, activeProxyIndex = proxyIndex) {
+  function rewrite(text, source, expires, proxyIndex, stream, activeProxyIndex = proxyIndex, meter) {
     const liveMedia = segmentGraceMs && text.includes('#EXTINF:');
     const proxy = value => {
       const url = target(new URL(value, source).href);
       const entry = liveMedia && cache.get(mediaCacheKey(url.href, activeProxyIndex));
       if (entry && !entry.playlist && entry.until > now()) entry.until = now() + segmentGraceMs;
-      return link({ url: url.href, expires, proxyIndex, stream, playlist: /\.m3u8$/i.test(url.pathname) });
+      return link({ url: url.href, expires, proxyIndex, stream, meter, playlist: /\.m3u8$/i.test(url.pathname) });
     };
     return text.split(/\r?\n/).map(line => {
       if (!line.trim()) return line;
@@ -379,10 +386,12 @@ export function createRelay({ secret, apiKey, allowedOrigins = [], ttlSeconds = 
       if (!upstream.playlist) throw fail('Source is not an HLS playlist', 502);
       rewrite(upstream.body.toString('utf8'), upstream.url || url.href, expires, proxyIndex);
     }
-    return {path: link({url: url.href, expires, proxyIndex, stream, playlist: true}), expiresAt: expires};
+    const meter=trustedProxy(data.url,true)&&/^[a-f0-9]{24}$/.test(data.feedId||'')&&typeof data.feedName==='string'
+      ?{id:data.feedId,name:data.feedName.slice(0,120),source:url.href}:undefined;
+    return {path: link({url: url.href, expires, proxyIndex, stream, meter, playlist: true}), expiresAt: expires};
   }
   async function handle(req, res) {
-    let lease,stream;
+    let lease,stream,meter;
     const route = new URL(req.url, 'http://relay.internal');
     const origin = req.headers.origin;
     const cors = origin && allowedOrigins.includes(origin) ? { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Headers': 'Content-Type, Authorization, Range', 'Access-Control-Allow-Methods': 'GET, HEAD, POST, OPTIONS', 'Access-Control-Expose-Headers': 'Content-Length, Content-Range, X-Testscore-Cache', Vary: 'Origin' } : {};
@@ -405,15 +414,16 @@ export function createRelay({ secret, apiKey, allowedOrigins = [], ttlSeconds = 
       const session = open(match[1]);
       if (!session) return send(res, 401, 'Playback link expired or invalid', { ...cors, 'Cache-Control': 'no-store' });
       stream = session.stream;
+      meter = session.meter;
       const mediaUrl = target(session.url).href;
       if (session.stream) {
         if (req.method === 'HEAD') return send(res, 200, '', { ...cors, 'Cache-Control': 'no-store' });
         lease = allocateCncProxy(session.stream);
       }
       const proxyIndex = lease?.index ?? session.proxyIndex;
-      const upstream = await get(mediaUrl, proxyIndex, stream);
+      const upstream = await get(mediaUrl, proxyIndex, stream, session.meter);
       const playlist = upstream.playlist;
-      let body = playlist ? Buffer.from(rewrite(upstream.body.toString('utf8'), upstream.url||session.url, session.expires, session.proxyIndex, session.stream, proxyIndex)) : upstream.body;
+      let body = playlist ? Buffer.from(rewrite(upstream.body.toString('utf8'), upstream.url||session.url, session.expires, session.proxyIndex, session.stream, proxyIndex, session.meter)) : upstream.body;
       // Warm only segments from a playlist a viewer is actively requesting.
       // Pending downloads are shared with playback; never delay the playlist.
       if (prefetchSegments && playlist && req.method === 'GET' && upstream.body.includes(Buffer.from('#EXTINF:'))) {
@@ -435,13 +445,14 @@ export function createRelay({ secret, apiKey, allowedOrigins = [], ttlSeconds = 
         headers['Accept-Ranges'] = 'bytes'; body = body.subarray(start, end + 1); status = 206;
       }
       if (req.method === 'HEAD') { res.writeHead(status, { ...headers, 'Content-Length': body.length }); res.end(); return; }
+      if(session.meter)res.once('finish',()=>countFeed(stream,'outboundBytes',body.length,session.meter));
       return send(res, status, body, headers);
     } catch (error) {
       // No source URLs, signed queries or API secrets in public errors or logs.
       const status = error.status || 502;
-      if(stream&&([403,404,410,429,502,504].includes(status)||error.message==="Upstream returned HTTP 503"))onMediaFailure?.(stream);
+      if((stream||meter)&&([403,404,410,429,502,504].includes(status)||error.message==="Upstream returned HTTP 503"))onMediaFailure?.(stream||meter.source);
       return send(res, status, error.status ? error.message : 'Relay request failed', { ...cors, 'Cache-Control': 'no-store', ...(status === 503 ? { 'Retry-After': '2' } : {}) });
     } finally { lease?.release(); }
   }
-  return Object.assign(handle, {createSession, feedMetrics});
+  return Object.assign(handle, {createSession, feedMetrics, fetchProbe});
 }
