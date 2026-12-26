@@ -219,7 +219,7 @@ export function createRelay({ secret, apiKey, allowedOrigins = [], ttlSeconds = 
   async function fetchProbe(value,options){
     const url=trustedProxy(value);
     if(!url||!url.pathname.startsWith('/hu/'))throw fail('Invalid IPTV probe target');
-    const response=await fetch(url,{redirect:'error',signal:options.signal,headers:options.range?{Range:options.range}:{}});
+    const response=await fetch(url,{redirect:'error',signal:options.signal,headers:{...(trustedOrigin==='https://scorezone-huhu-direct-test.scorezone.workers.dev'?{Authorization:'Bearer '+apiKey}:{}),...(options.range?{Range:options.range}:{})}});
     if(!response.ok){await response.body?.cancel();throw fail('IPTV probe failed',response.status);}
     return response;
   }

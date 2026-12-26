@@ -9,6 +9,7 @@ import {spawnSync} from 'node:child_process';
 process.env.SCOREZONE_MANAGED_BACKEND='true';
 process.env.SCOREZONE_CNC_ONLY='false';
 process.env.PLAYBACK_PROVIDER='iptv-proxy';
+process.env.SCOREZONE_IPTV_PROXY_ORIGIN='https://scorezone-huhu-direct-test.scorezone.workers.dev';
 process.env.SCOREZONE_PUBLIC_ORIGIN=process.env.SCOREZONE_PUBLIC_ORIGIN||'https://testscore.pxxl.pro';
 const {prepareDataDirectory}=await import('./scripts/data-directory.mjs');
 const storage=await prepareDataDirectory({preferred:process.env.SCOREZONE_DATA_DIR});

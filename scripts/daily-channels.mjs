@@ -34,7 +34,7 @@ const directCnc=value=>typeof value==='string'&&/^https:\/\/sxcce\.dpdns\.org\/l
 const loadRebelGuide=createRebelSource({dataRoot,maxAgeMs:cncOnly?5*60000:86400000});
 const loadRebel=cncOnly?async()=>({entries:[],programmes:[]}):loadRebelGuide;
 const rebelSport=sport=>cncOnly&&usesRebelSports(sport);
-const cncMatchingSource='daddylive-only-v5';
+const cncMatchingSource='daddylive-huhu-worker-v6';
 const recordMatchesSource=record=>record?.playbackProvider!=='cnc'||(record.matchingSource||'daddylive')===cncMatchingSource;
 let dailyPlaylist, playlistPending,cncCatalog,cncManifest;
 let playlistDiskPending, playlistRetryAt=0;
@@ -604,6 +604,15 @@ async function resolveSource(stableUrl,reference){
 
 const relaySources=new Map();
 async function issueRelaySession(url,expiresAt,{local=false,feed}={}){
+ if(new URL(url).origin==='https://scorezone-huhu-direct-test.scorezone.workers.dev'){
+  const response=await fetch('https://scorezone-huhu-direct-test.scorezone.workers.dev/api/sessions',{method:'POST',
+   headers:{Authorization:'Bearer '+await sessionApiKey(),'Content-Type':'application/json'},
+   body:JSON.stringify({url,...(expiresAt?{expiresAt}:{})}),signal:AbortSignal.timeout(15000)});
+  if(!response.ok)throw Error('Cloudflare playback session unavailable');
+  const ticket=await response.json();
+  if(!/^\/media\/[\w-]+\.m3u8$/.test(ticket.path)||!(ticket.expiresAt>Date.now()))throw Error('Invalid Cloudflare playback session');
+  return {...ticket,url:'https://scorezone-huhu-direct-test.scorezone.workers.dev'+ticket.path};
+ }
  const expiry=sourceExpiry(url);if(expiry)expiresAt=Math.min(expiresAt||Infinity,expiry);
  const remote=local?null:playbackRelay();
  const key=remote?.apiKey||await sessionApiKey();
@@ -619,7 +628,7 @@ async function createSession(url,reference){
   await ensureLocalRelay();
   const ticket=await issueRelaySession(url,undefined,{local:true});
   relaySources.set(reference.id,url);
-  return {url:publicOrigin+ticket.path,expiresAt:ticket.expiresAt};
+  return {url:ticket.url||publicOrigin+ticket.path,expiresAt:ticket.expiresAt};
  }
 
  if(rebelMediaUrl(url)){
@@ -627,7 +636,7 @@ async function createSession(url,reference){
   const r=await fetch(`${restreamInternalOrigin}/api/sessions`,{method:'POST',headers:{Authorization:`Bearer ${await sessionApiKey()}`,'Content-Type':'application/json'},body:JSON.stringify({channelId:reference.id,sourceUrl:url}),signal:AbortSignal.timeout(10000)});
   if(!r.ok)throw Error('Restream unavailable');const ticket=await r.json();
   if(!/^\/restream\/[\w.-]+\/index\.m3u8$/.test(ticket.path||''))throw Error('Invalid restream reply');
-  return {url:publicOrigin+ticket.path,expiresAt:ticket.expiresAt};
+  return {url:ticket.url||publicOrigin+ticket.path,expiresAt:ticket.expiresAt};
  }
 
  if(['pengu','stremverse'].includes(process.env.PLAYBACK_PROVIDER)){selectedReferences.set(reference.id,reference.url);while(selectedReferences.size>1000)selectedReferences.delete(selectedReferences.keys().next().value);}
@@ -700,12 +709,12 @@ export async function playDailyChannel(matchKey,channelId,access=null,{screenFee
  if(streamTier(reference).locked && (!access?.premium || access.expiresAt<=Date.now())){const error=Error('Premium required');error.status=403;throw error;}
  if(proxyOnly&&screenFeeds){
   const ticket=await issueRelaySession(reference.url,reference.locked?access.expiresAt:undefined,{local:true,feed:reference});
-  return {url:publicOrigin+ticket.path,expiresAt:ticket.expiresAt,id:reference.id,name:reference.name,locked:reference.locked};
+  return {url:ticket.url||publicOrigin+ticket.path,expiresAt:ticket.expiresAt,id:reference.id,name:reference.name,locked:reference.locked};
  }
  let session=await resolvePlayback(reference);
  if(streamTier(reference).locked&&reference.provider==='IPTV HLS Proxy'){
   const ticket=await issueRelaySession(relaySources.get(reference.id)||reference.url,access.expiresAt,{local:true});
-  session={url:publicOrigin+ticket.path,expiresAt:ticket.expiresAt};
+  session={url:ticket.url||publicOrigin+ticket.path,expiresAt:ticket.expiresAt};
  }else if(streamTier(reference).locked && !rebelMediaUrl(reference.url) && (cncDirectRelay||process.env.PLAYBACK_PROVIDER==='stremverse'||managed&&!sharedVideo())){
   const source=relaySources.get(reference.id);if(!source)throw Error('Select channel again');
   const local=cncDirectRelay||process.env.PLAYBACK_PROVIDER==='stremverse';
