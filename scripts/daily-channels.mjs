@@ -590,7 +590,10 @@ const resolveSelectedPengu=createPenguResolver();
 const resolveSelectedStremverse=createStremverseResolver();
 const sourceExpiry=url=>penguExpiry(url)||flixTokenExpiry(url);
 async function resolveSource(stableUrl,reference){
- if(reference.provider==='IPTV HLS Proxy'&&reference.variantUrls?.length)return selectHuhuPlayback(reference.variantUrls,iptvProxyOrigin());
+ if(reference.provider==='IPTV HLS Proxy'&&reference.variantUrls?.length){
+  if(iptvProxyOrigin()==='https://scorezone-huhu-direct-test.scorezone.workers.dev')return reference.url;
+  return selectHuhuPlayback(reference.variantUrls,iptvProxyOrigin());
+ }
  if(reference.provider==='IPTV HLS Proxy'&&iptvProxyUrl(stableUrl))return stableUrl;
  if(rebelMediaUrl(stableUrl))return stableUrl;
  if(cncOnly){if(directCnc(stableUrl))return stableUrl;throw Error('A direct CNCverse stream is required');}
